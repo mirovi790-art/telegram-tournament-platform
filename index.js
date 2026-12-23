@@ -16,7 +16,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.join(__dirname, 'dist')
 const DATA_FILE = path.join(__dirname, 'data.json')
 
-// Автосборка Mini App при запуске, если dist отсутствует
 if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
   console.log('Mini App не собран. Запускаю сборку (npm run build)...')
   try {
@@ -62,7 +61,16 @@ function defaultDb() {
 function loadDb() {
   try {
     if (fs.existsSync(DATA_FILE)) {
-      return JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'))
+      const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'))
+      return {
+        ...defaultDb(),
+        ...parsed,
+        users: parsed.users || {},
+        tournaments: parsed.tournaments || [],
+        banned: parsed.banned || [],
+        announcements: parsed.announcements || [],
+        auditLog: parsed.auditLog || [],
+      }
     }
   } catch (e) {
     console.error('Ошибка чтения data.json:', e)
@@ -82,7 +90,7 @@ function saveDb(data) {
 
 let db = loadDb()
 
-// ==== ЖИВЫЕ ОБНОВЛЕНИЯ (SSE) ====
+// ==== SSE ====
 const sseClients = new Set()
 
 function broadcastUpdate(type = 'update') {
@@ -122,7 +130,7 @@ function logAudit(actorId, action, details = {}) {
   if (db.auditLog.length > 500) db.auditLog.length = 500
 }
 
-// ==== ПРОВЕРКА TELEGRAM INITDATA ====
+// ==== TELEGRAM AUTH ====
 function validateInitData(initData) {
   if (!initData) return null
   try {
@@ -190,23 +198,51 @@ function getRole(userId) {
   return 'participant'
 }
 
+function userInfo(uid) {
+  const u = db.users[uid]
+  return {
+    id: uid,
+    firstName: u?.firstName || `Игрок #${String(uid).slice(-4)}`,
+    username: u?.username || '',
+  }
+}
+
 function enrichTournament(t, viewerId) {
-  const participantsInfo = t.participants.map((pid) => {
-    const u = db.users[pid]
-    return {
-      id: pid,
-      firstName: u?.firstName || `Игрок #${String(pid).slice(-4)}`,
-      username: u?.username || '',
-    }
-  })
   return {
     ...t,
     participantsCount: t.participants.length,
-    participantsInfo,
+    participantsInfo: t.participants.map(userInfo),
+    adminsInfo: (t.admins || []).map(userInfo),
     joined: t.participants.includes(viewerId),
     canManage:
       viewerId === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(viewerId)),
   }
+}
+
+function resolveUserQuery(rawQuery) {
+  const q = String(rawQuery || '').trim()
+  if (!q) return null
+
+  if (/^\d+$/.test(q)) {
+    const id = Number(q)
+    if (!db.users[id]) {
+      db.users[id] = {
+        id,
+        firstName: `Игрок #${String(id).slice(-4)}`,
+        lastName: '',
+        username: '',
+        photoUrl: '',
+        lastSeenAt: new Date().toISOString(),
+      }
+    }
+    return db.users[id]
+  }
+
+  const uname = q.replace(/^@/, '').toLowerCase()
+  const found = Object.values(db.users).find(
+    (u) => (u.username || '').toLowerCase() === uname
+  )
+  return found || null
 }
 
 // ==== ХЕЛПЕРЫ ====
@@ -257,9 +293,7 @@ bot.on('message', async (ctx) => {
   })
 })
 
-bot.catch((err) => {
-  console.error('Ошибка бота:', err)
-})
+bot.catch((err) => console.error('Ошибка бота:', err))
 
 // ==== MIME ====
 const MIME_TYPES = {
@@ -278,13 +312,13 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
 }
 
-// ==== HTTP СЕРВЕР ====
+// ==== HTTP ====
 const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
     const pathname = urlObj.pathname
 
-    // ==== SSE ПОДПИСКА НА ОБНОВЛЕНИЯ ====
+    // SSE
     if (pathname === '/api/events' && req.method === 'GET') {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -294,16 +328,14 @@ const server = http.createServer(async (req, res) => {
       })
       res.write(`event: connected\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`)
       sseClients.add(res)
-      req.on('close', () => {
-        sseClients.delete(res)
-      })
+      req.on('close', () => sseClients.delete(res))
       return
     }
 
-    // ==== API ====
     if (pathname.startsWith('/api/')) {
       const user = getAuthUser(req)
 
+      // /api/me
       if (pathname === '/api/me' && req.method === 'GET') {
         if (!user) {
           return sendJson(res, 200, {
@@ -323,30 +355,50 @@ const server = http.createServer(async (req, res) => {
         })
       }
 
-      if (!user) {
-        return sendJson(res, 401, { error: 'Требуется авторизация Telegram' })
-      }
+      if (!user) return sendJson(res, 401, { error: 'Требуется авторизация Telegram' })
       const role = getRole(user.id)
-      if (role === 'banned') {
-        return sendJson(res, 403, { error: 'Доступ к платформе ограничен владельцем' })
+      if (role === 'banned') return sendJson(res, 403, { error: 'Доступ к платформе ограничен владельцем' })
+
+      // Объявления (всем авторизованным)
+      if (pathname === '/api/announcements' && req.method === 'GET') {
+        return sendJson(res, 200, { announcements: db.announcements.slice(0, 20) })
       }
 
-      // GET /api/tournaments
+      // Создать объявление (владелец)
+      if (pathname === '/api/announcements' && req.method === 'POST') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
+        const body = await readJsonBody(req)
+        const text = String(body.text || '').trim()
+        if (!text) return sendJson(res, 400, { error: 'Пустой текст объявления' })
+        const ann = { id: crypto.randomUUID(), text, createdAt: new Date().toISOString() }
+        db.announcements.unshift(ann)
+        logAudit(user.id, 'announcement.create', { id: ann.id })
+        commit('announcements')
+        return sendJson(res, 201, { announcement: ann })
+      }
+
+      // Удалить объявление (владелец)
+      const annDeleteMatch = pathname.match(/^\/api\/announcements\/([^/]+)$/)
+      if (annDeleteMatch && req.method === 'DELETE') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
+        const id = decodeURIComponent(annDeleteMatch[1])
+        db.announcements = db.announcements.filter((a) => a.id !== id)
+        logAudit(user.id, 'announcement.delete', { id })
+        commit('announcements')
+        return sendJson(res, 200, { ok: true })
+      }
+
+      // Список турниров
       if (pathname === '/api/tournaments' && req.method === 'GET') {
         const list = db.tournaments
-          .filter((t) => {
-            if (role === 'owner' || role === 'admin') return true
-            return t.status !== 'draft'
-          })
+          .filter((t) => (role === 'owner' || role === 'admin' ? true : t.status !== 'draft'))
           .map((t) => enrichTournament(t, user.id))
         return sendJson(res, 200, { tournaments: list })
       }
 
-      // POST /api/tournaments
+      // Создать турнир
       if (pathname === '/api/tournaments' && req.method === 'POST') {
-        if (user.id !== OWNER_ID) {
-          return sendJson(res, 403, { error: 'Только владелец может создавать турниры' })
-        }
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец может создавать турниры' })
         const body = await readJsonBody(req)
         const title = String(body.title || '').trim()
         if (!title) return sendJson(res, 400, { error: 'Укажите название турнира' })
@@ -376,32 +428,27 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 201, { tournament: enrichTournament(tournament, user.id) })
       }
 
-      // PATCH /api/tournaments/:id/status
+      // Статус турнира
       const statusMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/status$/)
       if (statusMatch && req.method === 'PATCH') {
         const id = decodeURIComponent(statusMatch[1])
         const t = db.tournaments.find((x) => x.id === id)
         if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
-
-        const canManage =
-          user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id))
+        const canManage = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id))
         if (!canManage) return sendJson(res, 403, { error: 'Нет прав на управление турниром' })
 
         const body = await readJsonBody(req)
-        const allowedStatuses = ['draft', 'scheduled', 'open', 'live', 'finished', 'cancelled']
-        if (!allowedStatuses.includes(body.status)) {
-          return sendJson(res, 400, { error: 'Недопустимый статус' })
-        }
+        const allowed = ['draft', 'scheduled', 'open', 'live', 'finished', 'cancelled']
+        if (!allowed.includes(body.status)) return sendJson(res, 400, { error: 'Недопустимый статус' })
+
         t.status = body.status
-        if (body.status === 'finished' && !t.endAt) {
-          t.endAt = new Date().toISOString()
-        }
+        if (body.status === 'finished' && !t.endAt) t.endAt = new Date().toISOString()
         logAudit(user.id, 'tournament.status', { tournamentId: t.id, status: t.status })
         commit('tournaments')
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
 
-      // POST /api/tournaments/:id/join
+      // Вступить
       const joinMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/join$/)
       if (joinMatch && req.method === 'POST') {
         const id = decodeURIComponent(joinMatch[1])
@@ -418,7 +465,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
 
-      // POST /api/tournaments/:id/leave
+      // Выйти
       const leaveMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/leave$/)
       if (leaveMatch && req.method === 'POST') {
         const id = decodeURIComponent(leaveMatch[1])
@@ -433,7 +480,32 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
 
-      // DELETE /api/tournaments/:id
+      // Назначить/снять администратора (владелец)
+      const adminMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/admins$/)
+      if (adminMatch && req.method === 'PATCH') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
+        const id = decodeURIComponent(adminMatch[1])
+        const t = db.tournaments.find((x) => x.id === id)
+        if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const body = await readJsonBody(req)
+        const action = body.action === 'remove' ? 'remove' : 'add'
+        const target = resolveUserQuery(body.query)
+        if (!target) return sendJson(res, 404, { error: 'Пользователь не найден (нужен ID или @username)' })
+        if (target.id === OWNER_ID) return sendJson(res, 400, { error: 'Владелец не нуждается в назначении' })
+
+        t.admins = t.admins || []
+        if (action === 'add') {
+          if (!t.admins.includes(target.id)) t.admins.push(target.id)
+          logAudit(user.id, 'tournament.admin.add', { tournamentId: t.id, targetId: target.id })
+        } else {
+          t.admins = t.admins.filter((x) => x !== target.id)
+          logAudit(user.id, 'tournament.admin.remove', { tournamentId: t.id, targetId: target.id })
+        }
+        commit('tournaments')
+        return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
+      }
+
+      // Удалить турнир
       const deleteMatch = pathname.match(/^\/api\/tournaments\/([^/]+)$/)
       if (deleteMatch && req.method === 'DELETE') {
         const id = decodeURIComponent(deleteMatch[1])
@@ -449,45 +521,89 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true })
       }
 
-      // GET /api/owner/overview
+      // Обзор владельца
       if (pathname === '/api/owner/overview' && req.method === 'GET') {
-        if (user.id !== OWNER_ID) {
-          return sendJson(res, 403, { error: 'Только для владельца' })
-        }
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только для владельца' })
         return sendJson(res, 200, {
           usersCount: Object.keys(db.users).length,
           tournamentsCount: db.tournaments.length,
-          auditLog: db.auditLog.slice(0, 50),
           announcements: db.announcements,
         })
+      }
+
+      // Поиск пользователей (владелец)
+      if (pathname === '/api/owner/users' && req.method === 'GET') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только для владельца' })
+        const q = (urlObj.searchParams.get('q') || '').trim().toLowerCase()
+        let list = Object.values(db.users)
+        if (q) {
+          const unameQ = q.replace(/^@/, '')
+          list = list.filter((u) => {
+            const uname = (u.username || '').toLowerCase()
+            const full = `${u.firstName || ''} ${u.lastName || ''}`.toLowerCase()
+            return String(u.id).includes(unameQ) || uname.includes(unameQ) || full.includes(q)
+          })
+        }
+        list = list.sort((a, b) => (b.lastSeenAt || '').localeCompare(a.lastSeenAt || '')).slice(0, 40)
+        return sendJson(res, 200, {
+          users: list.map((u) => ({
+            id: u.id,
+            firstName: u.firstName || `Игрок #${String(u.id).slice(-4)}`,
+            lastName: u.lastName || '',
+            username: u.username || '',
+            banned: db.banned.includes(u.id),
+            isOwner: u.id === OWNER_ID,
+          })),
+        })
+      }
+
+      // Бан / разбан (владелец)
+      const banMatch = pathname.match(/^\/api\/owner\/users\/([^/]+)\/ban$/)
+      if (banMatch && req.method === 'POST') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только для владельца' })
+        const targetId = Number(decodeURIComponent(banMatch[1]))
+        if (!targetId) return sendJson(res, 400, { error: 'Неверный ID' })
+        if (targetId === OWNER_ID) return sendJson(res, 400, { error: 'Владельца забанить нельзя' })
+        const body = await readJsonBody(req)
+        const banned = !!body.banned
+        if (banned) {
+          if (!db.banned.includes(targetId)) db.banned.push(targetId)
+          logAudit(user.id, 'user.ban', { targetId })
+        } else {
+          db.banned = db.banned.filter((x) => x !== targetId)
+          logAudit(user.id, 'user.unban', { targetId })
+        }
+        commit('users')
+        return sendJson(res, 200, { ok: true })
+      }
+
+      // Журнал аудита (владелец)
+      if (pathname === '/api/owner/audit' && req.method === 'GET') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только для владельца' })
+        return sendJson(res, 200, { auditLog: db.auditLog.slice(0, 50) })
       }
 
       return sendJson(res, 404, { error: 'API route not found' })
     }
 
-    // ==== СТАТИКА MINI APP ====
+    // Статика
     const urlPath = decodeURIComponent(pathname)
     let filePath = path.join(DIST_DIR, urlPath === '/' ? 'index.html' : urlPath)
-
     if (!filePath.startsWith(DIST_DIR)) {
       res.writeHead(403)
       res.end('Forbidden')
       return
     }
-
     if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
       filePath = path.join(DIST_DIR, 'index.html')
     }
-
     if (!fs.existsSync(filePath)) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       res.end('<h1>Mini App ещё не собран</h1>')
       return
     }
-
     const ext = path.extname(filePath).toLowerCase()
-    const contentType = MIME_TYPES[ext] || 'application/octet-stream'
-    res.writeHead(200, { 'Content-Type': contentType })
+    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' })
     fs.createReadStream(filePath).pipe(res)
   } catch (err) {
     console.error('HTTP error:', err)
@@ -505,9 +621,6 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`Mini App URL: ${WEBAPP_URL}`)
 })
 
-// ==== ЗАПУСК БОТА ====
 bot.start({
-  onStart: (botInfo) => {
-    console.log(`Бот @${botInfo.username} запущен!`)
-  },
+  onStart: (botInfo) => console.log(`Бот @${botInfo.username} запущен!`),
 })

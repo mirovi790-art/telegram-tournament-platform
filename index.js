@@ -8,8 +8,7 @@ import { execSync } from 'node:child_process'
 
 const OWNER_ID = 7883953756
 const OWNER_USERNAME = 'Dimo0nchik'
-// ?v=3 — новая версия URL, чтобы Telegram не показывал старый кэш
-const WEBAPP_URL = 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=3'
+const WEBAPP_URL = 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=4'
 const BOT_TOKEN = '9110688511:AAF7MPwR6joRu6732IrBuG8hPD0ZwEQ8fvQ'
 
 const TURN_TIME_MS = 60_000
@@ -987,7 +986,6 @@ const server = http.createServer(async (req, res) => {
     if (!fs.existsSync(filePath)) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end('<h1>Mini App ещё не собран</h1>'); return }
     const ext = path.extname(filePath).toLowerCase()
     const isHtml = ext === '.html' || urlPath === '/' || urlPath === '/index.html'
-    // HTML отдаём БЕЗ кэша (чтобы Telegram всегда брал свежий), ассеты с хэшем кэшируем надолго
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': isHtml ? 'no-cache, no-store, must-revalidate' : 'public, max-age=31536000, immutable',
@@ -1004,6 +1002,7 @@ const server = http.createServer(async (req, res) => {
 const PORT = Number(process.env.PORT) || 3000
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`HTTP server started on port ${PORT}`)
+  console.log(`Mini App version: v4`)
   console.log(`Владелец: ${OWNER_USERNAME} (${OWNER_ID})`)
   console.log(`Mini App URL: ${WEBAPP_URL}`)
 })

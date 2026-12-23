@@ -77,7 +77,7 @@ interface PokerState {
   players: PokerPlayer[]
 }
 
-const APP_VERSION = 'v3'
+const APP_VERSION = 'v4'
 
 const STATUS_LABELS: Record<Tournament['status'], string> = {
   draft: 'Черновик', scheduled: 'Запланирован', open: 'Открыт', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён',
@@ -113,15 +113,19 @@ function initials(name: string) {
   return (parts[0][0] + parts[1][0]).toUpperCase()
 }
 
-// Разбор ручного ввода даты и времени
+// Безопасный разбор даты без регулярных выражений
 function parseDateInput(s: string): { d: number; m: number; y: number } | null {
   const t = s.trim()
   if (!t) return null
-  const match = t.match(/^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{2,4})$/)
-  if (!match) return null
-  const d = Number(match[1])
-  const m = Number(match[2])
-  let y = Number(match[3])
+  let sep = '.'
+  if (t.includes('-')) sep = '-'
+  else if (t.includes('/')) sep = '/'
+  const parts = t.split(sep)
+  if (parts.length !== 3) return null
+  const d = Number(parts[0])
+  const m = Number(parts[1])
+  let y = Number(parts[2])
+  if (!Number.isFinite(d) || !Number.isFinite(m) || !Number.isFinite(y)) return null
   if (y < 100) y += 2000
   if (d < 1 || d > 31 || m < 1 || m > 12 || y < 2020 || y > 2100) return null
   return { d, m, y }
@@ -129,10 +133,11 @@ function parseDateInput(s: string): { d: number; m: number; y: number } | null {
 function parseTimeInput(s: string): { h: number; mi: number } | null {
   const t = s.trim()
   if (!t) return null
-  const match = t.match(/^(\d{1,2}):?(\d{2})?$/)
-  if (!match) return null
-  const h = Number(match[1])
-  const mi = match[2] ? Number(match[2]) : 0
+  const parts = t.split(':')
+  if (parts.length > 2) return null
+  const h = Number(parts[0])
+  const mi = parts[1] !== undefined ? Number(parts[1]) : 0
+  if (!Number.isInteger(h) || !Number.isInteger(mi)) return null
   if (h < 0 || h > 23 || mi < 0 || mi > 59) return null
   return { h, mi }
 }
@@ -249,7 +254,6 @@ function CardFlip({
   )
 }
 
-// Бейдж действия игрока
 function ActionBadge({ action }: { action: LastAction | null | undefined }) {
   if (!action) return null
   if (action.type === 'fold') return null
@@ -261,7 +265,6 @@ function ActionBadge({ action }: { action: LastAction | null | undefined }) {
   return <div className={cls}>{label}</div>
 }
 
-// Расстановка соперников по дуге овала (вид от первого лица)
 function getOpponentSeat(total: number, index: number) {
   if (total <= 0) return { left: '50%', top: '12%' }
   if (total === 1) return { left: '50%', top: '12%' }
@@ -446,7 +449,7 @@ function PokerFullscreen({
               .map((id) => {
                 const pl = players.find((x) => x.id === id)
                 const h = pokerState.handNames?.[String(id)]
-                return `${pl?.firstName || 'Игрок'}${h ? ` (${h})` : ''}`
+                return pl?.firstName ? `${pl.firstName}${h ? ' (' + h + ')' : ''}` : 'Игрок'
               })
               .join(', ')}
           </div>
@@ -615,13 +618,12 @@ function App() {
     e.preventDefault()
     if (!newTitle.trim()) { setError('Введите название'); return }
 
-    // Ручной разбор даты/времени
     let startAtIso: string | undefined = undefined
     const dateStr = newStartDate.trim()
     const timeStr = newStartTime.trim()
     if (dateStr || timeStr) {
-      let d = parseDateInput(dateStr)
-      let t = parseTimeInput(timeStr)
+      const d = parseDateInput(dateStr)
+      const t = parseTimeInput(timeStr)
       if (dateStr && !d) { setError('Неверный формат даты. Используйте ДД.ММ.ГГГГ, например 25.12.2026'); return }
       if (timeStr && !t) { setError('Неверный формат времени. Используйте ЧЧ:ММ, например 18:30'); return }
       const now = new Date()

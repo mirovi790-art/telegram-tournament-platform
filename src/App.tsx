@@ -18,6 +18,28 @@ interface Announcement { id: string; text: string; createdAt: string }
 interface OwnerUser { id: number; firstName: string; lastName: string; username: string; photoUrl?: string; banned: boolean; isOwner: boolean }
 interface AuditEntry { id: string; actorId: number; action: string; details: Record<string, any>; createdAt: string }
 
+interface LobbyLeaderboardEntry extends ParticipantInfo {
+  stack: number
+  status: 'active' | 'folded' | 'eliminated'
+}
+interface LobbyTable {
+  id: string
+  name: string
+  status: string
+  playersCount: number
+  maxSeats: number
+  smallBlind: number
+  bigBlind: number
+}
+interface LobbyData {
+  tournament: Tournament
+  tables: LobbyTable[]
+  leaderboard: LobbyLeaderboardEntry[]
+  pokerConfig: { startingStack: number; smallBlind: number; bigBlind: number }
+  activeHand: { handNumber: number; phase: string; pot: number; currentPlayerId: number | null } | null
+  remainingWithChips: number
+}
+
 const STATUS_LABELS: Record<Tournament['status'], string> = {
   draft: 'Черновик (скрыт)', scheduled: 'Запланирован', open: 'Открыт', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён',
 }
@@ -92,15 +114,15 @@ function Avatar({
 
 // ===== КАРТА =====
 function CardView({ card, hidden = false, small = false }: { card?: string | null; hidden?: boolean; small?: boolean }) {
-  const w = small ? 38 : 46
-  const h = small ? 54 : 64
+  const w = small ? 34 : 52
+  const h = small ? 48 : 74
   if (hidden || !card) {
     return (
       <div style={{
         width: w, height: h, borderRadius: 8,
-        background: 'linear-gradient(135deg, #6D53C7, #876EE3)',
-        border: '2px solid #4A34A0', display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: '#fff', fontWeight: 800, fontSize: small ? 14 : 16, boxShadow: '0 3px 0 #4A34A0'
+        background: 'linear-gradient(135deg, #5B43B5, #7A5FE0)',
+        border: '2px solid #3D2A8A', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        color: '#fff', fontWeight: 800, fontSize: small ? 12 : 16, boxShadow: '0 3px 0 #3D2A8A'
       }}>?</div>
     )
   }
@@ -110,15 +132,26 @@ function CardView({ card, hidden = false, small = false }: { card?: string | nul
   const color = suit === 'h' || suit === 'd' ? '#D7263D' : '#1F2A37'
   return (
     <div style={{
-      width: w, height: h, borderRadius: 8, background: '#fff',
+      width: w, height: h, borderRadius: 8, background: '#FFFDF8',
       border: '2px solid #B8D9C6', display: 'flex', flexDirection: 'column',
       alignItems: 'center', justifyContent: 'center', color,
-      fontWeight: 800, fontSize: small ? 14 : 16, boxShadow: '0 3px 0 #B8D9C6'
+      fontWeight: 800, fontSize: small ? 13 : 18, boxShadow: '0 3px 0 #B8D9C6'
     }}>
       <span>{rank}</span>
-      <span style={{ fontSize: small ? 14 : 18, lineHeight: 1 }}>{suitSymbol}</span>
+      <span style={{ fontSize: small ? 13 : 20, lineHeight: 1 }}>{suitSymbol}</span>
     </div>
   )
+}
+
+interface PokerPlayer extends ParticipantInfo {
+  stack: number
+  bet: number
+  folded: boolean
+  cards: string[] | null
+  isCurrent: boolean
+  isDealer: boolean
+  isSB: boolean
+  isBB: boolean
 }
 
 interface PokerState {
@@ -129,16 +162,33 @@ interface PokerState {
   currentPlayerId: number | null
   turnStartedAt: number
   turnLimitMs: number
+  smallBlind: number
+  bigBlind: number
   winners: number[]
+  handNames: Record<string, string>
   handNumber: number
   finishedAt: number | null
   myCards: string[]
   myTurn: boolean
   myFolded: boolean
-  players: Array<ParticipantInfo & {
-    stack: number; bet: number; folded: boolean; cards: string[] | null; isCurrent: boolean;
-    isDealer: boolean; isSB: boolean; isBB: boolean;
-  }>
+  players: PokerPlayer[]
+}
+
+// Расстановка соперников по дуге овала (вид от первого лица)
+function getOpponentSeat(total: number, index: number) {
+  if (total <= 0) return { left: '50%', top: '50%' }
+  if (total === 1) return { left: '50%', top: '4%' }
+  const startDeg = 165
+  const endDeg = 375
+  const angleDeg = startDeg + (index * (endDeg - startDeg)) / (total - 1)
+  const rad = (angleDeg * Math.PI) / 180
+  const cx = 50
+  const cy = 45
+  const rx = 39
+  const ry = 41
+  const left = cx + rx * Math.cos(rad)
+  const top = cy + ry * Math.sin(rad)
+  return { left: `${left}%`, top: `${top}%` }
 }
 
 function App() {
@@ -151,6 +201,8 @@ function App() {
   const [notice, setNotice] = useState<string | null>(null)
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [lobbyId, setLobbyId] = useState<string | null>(null)
+  const [lobbyData, setLobbyData] = useState<LobbyData | null>(null)
   const [gameId, setGameId] = useState<string | null>(null)
   const [pokerState, setPokerState] = useState<PokerState | null>(null)
   const [tick, setTick] = useState(Date.now())
@@ -204,6 +256,21 @@ function App() {
     return () => { es.close(); clearInterval(timer) }
   }, [loadData])
 
+  // Опрос лобби
+  useEffect(() => {
+    if (!lobbyId) { setLobbyData(null); return }
+    let alive = true
+    const poll = async () => {
+      try {
+        const data = await apiFetch<LobbyData>(`/api/tournaments/${encodeURIComponent(lobbyId)}/lobby`)
+        if (alive) setLobbyData(data)
+      } catch {}
+    }
+    poll()
+    const timer = setInterval(poll, 1500)
+    return () => { alive = false; clearInterval(timer) }
+  }, [lobbyId])
+
   // Опрос состояния покера
   useEffect(() => {
     if (!gameId) { setPokerState(null); return }
@@ -245,7 +312,7 @@ function App() {
   }
   const handleDelete = async (id: string) => {
     if (!window.confirm('Удалить турнир?')) return
-    try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}`, { method: 'DELETE' }); showTempNotice('Турнир удалён'); if (selectedId === id) setSelectedId(null); if (gameId === id) setGameId(null); await loadData(true) } catch (e: any) { setError(e.message) }
+    try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}`, { method: 'DELETE' }); showTempNotice('Турнир удалён'); if (selectedId === id) setSelectedId(null); if (lobbyId === id) setLobbyId(null); if (gameId === id) setGameId(null); await loadData(true) } catch (e: any) { setError(e.message) }
   }
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -303,6 +370,13 @@ function App() {
   const displayName = me?.user?.firstName || WebApp.initDataUnsafe?.user?.first_name || 'гость'
   const myPhoto = me?.user?.photoUrl || WebApp.initDataUnsafe?.user?.photo_url || ''
   const roleLabel = me?.role === 'owner' ? 'Владелец платформы' : me?.role === 'admin' ? 'Администратор' : me?.role === 'banned' ? 'Доступ ограничен' : me?.authenticated ? 'Участник' : 'Гость (открыто вне Telegram)'
+
+  // Данные для стола покера
+  const myId = me?.user?.id
+  const pokerPlayers = pokerState?.players || []
+  const myPlayer = pokerPlayers.find((p) => p.id === myId) || null
+  const opponents = myPlayer ? pokerPlayers.filter((p) => p.id !== myId) : pokerPlayers
+  const myToCall = pokerState && myPlayer ? Math.max(0, pokerState.currentBet - myPlayer.bet) : 0
 
   return (
     <div className="app">
@@ -379,6 +453,9 @@ function App() {
               )}
               <div className="row-gap wrap" style={{ marginTop: 10 }}>
                 <button className="secondary-btn small-flex" onClick={() => setSelectedId(t.id)}>Открыть комнату</button>
+                {t.status === 'live' && (
+                  <button className="green-btn small-flex" onClick={() => setLobbyId(t.id)}>🏛 В лобби</button>
+                )}
                 {me?.authenticated && me.role !== 'banned' && (t.status === 'open' || t.status === 'scheduled') && (
                   t.joined ? <button className="warning-btn small-flex" onClick={() => handleLeave(t.id)}>Выйти</button>
                   : <button className="green-btn small-flex" onClick={() => handleJoin(t.id)}>Вступить</button>
@@ -493,10 +570,10 @@ function App() {
 
             {selectedTournament.status === 'live' && (
               <div style={{ marginTop: 12 }}>
-                {(selectedTournament.joined || selectedTournament.canManage) ? (
-                  <button className="green-btn" onClick={() => setGameId(selectedTournament.id)}>🎮 Войти за стол</button>
-                ) : <p className="hint">Турнир идёт, вы не участвуете.</p>}
-                {selectedTournament.gameType === 'poker' && <p className="hint" style={{ marginTop: 6, textAlign: 'center' }}>Раздачи запускаются автоматически.</p>}
+                <button className="green-btn" onClick={() => { setSelectedId(null); setLobbyId(selectedTournament.id) }}>
+                  🏛 Войти в лобби
+                </button>
+                <p className="hint" style={{ marginTop: 6, textAlign: 'center' }}>Лобби: столы, рейтинг по фишкам и вход за стол.</p>
               </div>
             )}
 
@@ -538,59 +615,156 @@ function App() {
         </div>
       )}
 
-      {/* ИГРОВОЙ ЭКРАН */}
+      {/* ЛОББИ ТУРНИРА (ПОКЕР) */}
+      {lobbyId && (
+        <div className="modal-backdrop" onClick={() => setLobbyId(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between">
+              <h2>Лобби турнира</h2>
+              <button className="close-btn" onClick={() => setLobbyId(null)}>×</button>
+            </div>
+
+            {!lobbyData ? (
+              <p className="hint">Загрузка лобби...</p>
+            ) : (
+              <>
+                <div className="lobby-header card highlight-card" style={{ marginTop: 8 }}>
+                  <p><strong>{lobbyData.tournament.title}</strong></p>
+                  <p className="hint">
+                    Блайнды {lobbyData.pokerConfig.smallBlind}/{lobbyData.pokerConfig.bigBlind} · Стартовый стек {lobbyData.pokerConfig.startingStack}
+                  </p>
+                  <p className="hint">Игроков с фишками: {lobbyData.remainingWithChips}</p>
+                </div>
+
+                <div className="lobby-section">
+                  <p className="lobby-section-title">🃏 Столы</p>
+                  {lobbyData.tables.map((tb) => (
+                    <div key={tb.id} className="card table-card">
+                      <div className="row-between">
+                        <strong>{tb.name}</strong>
+                        <span className="badge badge-purple">
+                          {tb.status === 'hand_in_progress' ? 'Идёт раздача' : tb.status === 'active' ? 'Активен' : 'Ожидание'}
+                        </span>
+                      </div>
+                      <p className="hint">
+                        Игроков: {tb.playersCount} / {tb.maxSeats} · Блайнды {tb.smallBlind}/{tb.bigBlind}
+                      </p>
+                      <div style={{ marginTop: 8 }}>
+                        {lobbyData.tournament.joined || lobbyData.tournament.canManage ? (
+                          <button
+                            className="green-btn"
+                            onClick={() => {
+                              setLobbyId(null)
+                              setGameId(tb.id === 'table-1' ? lobbyData.tournament.id : tb.id)
+                            }}
+                          >
+                            🎮 Сесть за стол
+                          </button>
+                        ) : (
+                          <p className="hint">Вы не участвуете в этом турнире. Можно наблюдать после вступления.</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="lobby-section">
+                  <p className="lobby-section-title">🏆 Рейтинг по фишкам</p>
+                  {lobbyData.leaderboard.length === 0 ? (
+                    <div className="card"><p className="hint">Участников пока нет.</p></div>
+                  ) : (
+                    <div className="participants-list">
+                      {lobbyData.leaderboard.map((p, idx) => (
+                        <div key={p.id} className="participant-row lobby-rank-row">
+                          <span className="rank-num">#{idx + 1}</span>
+                          <Avatar photoUrl={p.photoUrl} name={p.firstName} size={28} />
+                          <div style={{ flex: 1 }}>
+                            <p><strong>{p.firstName}</strong> {p.username && <span className="hint">@{p.username}</span>}</p>
+                            <p className="hint">
+                              {p.status === 'eliminated' ? 'Выбыл' : p.status === 'folded' ? 'Сбросил в раздаче' : 'В игре'}
+                            </p>
+                          </div>
+                          <span className="chips-badge">{p.stack} 🪙</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {(lobbyData.tournament.canManage || me?.isOwner) && (
+                  <div className="manage-box">
+                    <p className="hint"><strong>Управление турниром:</strong></p>
+                    <div className="row-gap wrap">
+                      {lobbyData.tournament.status !== 'live' && (
+                        <button className="small-btn" onClick={() => handleStatusChange(lobbyData.tournament.id, 'live')}>Запустить</button>
+                      )}
+                      {lobbyData.tournament.status !== 'finished' && (
+                        <button className="small-btn" onClick={() => handleStatusChange(lobbyData.tournament.id, 'finished')}>Завершить</button>
+                      )}
+                      {lobbyData.tournament.status !== 'cancelled' && (
+                        <button className="small-btn" onClick={() => handleStatusChange(lobbyData.tournament.id, 'cancelled')}>Отменить</button>
+                      )}
+                      {me?.isOwner && (
+                        <button className="small-btn danger" onClick={() => handleDelete(lobbyData.tournament.id)}>Удалить</button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ИГРОВОЙ СТОЛ ПОКЕРА / КОЛЕСО */}
       {gameTournament && (
         <div className="modal-backdrop" onClick={() => setGameId(null)}>
-          <div className="modal-sheet game-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="row-between"><h2>{gameTournament.title}</h2><button className="close-btn" onClick={() => setGameId(null)}>×</button></div>
-            <p className="hint">Стол · {GAME_LABELS[gameTournament.gameType]}</p>
+          <div className="modal-sheet poker-modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between">
+              <h2>{gameTournament.title}</h2>
+              <button className="close-btn" onClick={() => setGameId(null)}>×</button>
+            </div>
 
             {gameTournament.gameType === 'poker' ? (
               pokerState ? (
-                <>
-                  <div style={{ marginTop: 10, display: 'flex', gap: 6, justifyContent: 'center', minHeight: 68 }}>
-                    {pokerState.communityCards.length === 0 ? <span className="hint">Общие карты появятся после флопа</span> :
-                      pokerState.communityCards.map((c, i) => <CardView key={i} card={c} />)}
-                  </div>
-                  <p style={{ textAlign: 'center', marginTop: 8 }}><strong>Банк: {pokerState.pot}</strong></p>
-                  <p className="hint" style={{ textAlign: 'center' }}>Раздача #{pokerState.handNumber} · Фаза: {pokerState.phase}</p>
-
-                  {pokerState.phase === 'finished' && pokerState.winners.length > 0 && (
-                    <div className="rules-box" style={{ textAlign: 'center' }}>
-                      🏆 Победитель: {pokerState.winners.map((id) => pokerState.players.find((p) => p.id === id)?.firstName).join(', ')}
+                <div className="poker-stage">
+                  {/* Верхняя зона: овал стола + соперники */}
+                  <div className="poker-oval-area">
+                    <div className="poker-oval">
+                      <div className="poker-board">
+                        <div className="board-cards">
+                          {Array.from({ length: 5 }).map((_, i) => (
+                            <CardView key={i} card={pokerState.communityCards[i]} hidden={!pokerState.communityCards[i]} small />
+                          ))}
+                        </div>
+                        <div className="board-pot">
+                          <span>Банк: <strong>{pokerState.pot}</strong></span>
+                          <span className="hint"> · Раздача #{pokerState.handNumber} · {pokerState.phase}</span>
+                        </div>
+                      </div>
                     </div>
-                  )}
-                  {pokerState.phase === 'finished' && (
-                    <p className="hint" style={{ textAlign: 'center', marginTop: 6 }}>Следующая раздача начнётся автоматически...</p>
-                  )}
 
-                  <div className="participants-list" style={{ marginTop: 10 }}>
-                    {pokerState.players.map((p) => {
+                    {/* Соперники по дуге */}
+                    {opponents.map((p, idx) => {
+                      const pos = getOpponentSeat(opponents.length, idx)
                       const isCurrent = p.isCurrent && pokerState.phase !== 'finished'
-                      const timeLeft = isCurrent && pokerState.turnStartedAt
-                        ? Math.max(0, pokerState.turnLimitMs - (tick - pokerState.turnStartedAt))
-                        : undefined
-                      const secLeft = timeLeft !== undefined ? Math.ceil(timeLeft / 1000) : undefined
+                      const timeLeft = isCurrent ? Math.max(0, pokerState.turnLimitMs - (tick - pokerState.turnStartedAt)) : undefined
                       return (
-                        <div key={p.id} className="participant-row" style={{ opacity: p.folded ? 0.45 : 1 }}>
-                          <Avatar
-                            photoUrl={p.photoUrl}
-                            name={p.firstName}
-                            size={28}
-                            timeLeftMs={timeLeft}
-                            totalMs={pokerState.turnLimitMs}
-                          />
-                          <div style={{ flex: 1 }}>
-                            <p>
-                              <strong>{p.firstName}</strong>
-                              {isCurrent && <span style={{ marginLeft: 6, color: '#D97706', fontWeight: 700 }}>● ход{secLeft !== undefined ? ` · ${secLeft}с` : ''}</span>}
-                              {p.isDealer && <span style={{ marginLeft: 6, fontSize: 11, padding: '1px 6px', borderRadius: 999, background: '#DCEBFF', color: '#2563EB', fontWeight: 700 }}>D</span>}
-                              {p.isSB && <span style={{ marginLeft: 4, fontSize: 11, padding: '1px 6px', borderRadius: 999, background: '#DFF6E7', color: '#0E7A4A', fontWeight: 700 }}>SB</span>}
-                              {p.isBB && <span style={{ marginLeft: 4, fontSize: 11, padding: '1px 6px', borderRadius: 999, background: '#FFE6CC', color: '#9A4A0F', fontWeight: 700 }}>BB</span>}
-                            </p>
-                            <p className="hint">Стек: {p.stack} · Ставка: {p.bet} {p.folded ? '· Сбросил' : ''}</p>
+                        <div
+                          key={p.id}
+                          className={`opponent-seat ${isCurrent ? 'is-current' : ''} ${p.folded ? 'is-folded' : ''}`}
+                          style={{ left: pos.left, top: pos.top }}
+                        >
+                          <div className="opponent-avatar-wrap">
+                            <Avatar photoUrl={p.photoUrl} name={p.firstName} size={38} timeLeftMs={timeLeft} totalMs={pokerState.turnLimitMs} />
+                            {p.isDealer && <span className="pos-badge dealer">D</span>}
+                            {p.isSB && <span className="pos-badge sb">SB</span>}
+                            {p.isBB && <span className="pos-badge bb">BB</span>}
                           </div>
-                          <div style={{ display: 'flex', gap: 4 }}>
+                          <div className="opponent-name">{p.firstName}</div>
+                          <div className="opponent-stack">{p.stack} 🪙</div>
+                          {p.bet > 0 && <div className="bet-bubble">Ставка: {p.bet}</div>}
+                          <div className="opponent-cards">
                             {p.cards ? p.cards.map((c, i) => <CardView key={i} card={c} small />) : <CardView hidden small />}
                           </div>
                         </div>
@@ -598,31 +772,85 @@ function App() {
                     })}
                   </div>
 
-                  {pokerState.phase !== 'finished' && (
-                    <div style={{ marginTop: 12 }}>
-                      <p className="hint" style={{ marginBottom: 6 }}>Ваши карты:</p>
-                      <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
-                        {pokerState.myCards.map((c, i) => <CardView key={i} card={c} />)}
-                      </div>
-                      {pokerState.myTurn ? (
-                        <div className="row-gap" style={{ marginTop: 12 }}>
-                          <button className="secondary-btn small-flex" onClick={() => handlePokerAction('fold')}>Фолд</button>
-                          {pokerState.currentBet - (pokerState.players.find((p) => p.id === me?.user?.id)?.bet || 0) === 0 ? (
-                            <button className="green-btn small-flex" onClick={() => handlePokerAction('check')}>Чек</button>
-                          ) : (
-                            <button className="green-btn small-flex" onClick={() => handlePokerAction('call')}>Колл</button>
-                          )}
-                          <button className="orange-btn small-flex" onClick={() => handlePokerAction('raise')}>Рейз</button>
-                        </div>
+                  {/* Зелёная зона: твой аватар, карты, кнопки */}
+                  <div className="my-zone">
+                    <div className="my-zone-top">
+                      {myPlayer ? (
+                        <>
+                          <Avatar
+                            photoUrl={myPlayer.photoUrl}
+                            name={myPlayer.firstName}
+                            size={44}
+                            timeLeftMs={pokerState.myTurn ? Math.max(0, pokerState.turnLimitMs - (tick - pokerState.turnStartedAt)) : undefined}
+                            totalMs={pokerState.turnLimitMs}
+                          />
+                          <div className="my-info">
+                            <p><strong>{myPlayer.firstName}</strong> {pokerState.myTurn && <span className="turn-label">● ваш ход</span>}</p>
+                            <p className="hint">Стек: {myPlayer.stack} 🪙 {myPlayer.bet > 0 ? `· Ставка: ${myPlayer.bet}` : ''}</p>
+                          </div>
+                        </>
                       ) : (
-                        <p className="hint" style={{ textAlign: 'center', marginTop: 10 }}>Ожидание хода соперника...</p>
+                        <p className="hint">Вы наблюдаете за столом</p>
+                      )}
+
+                      {myPlayer && (
+                        <div className="my-cards">
+                          {pokerState.myCards.length > 0 && !pokerState.myFolded ? (
+                            pokerState.myCards.map((c, i) => <CardView key={i} card={c} />)
+                          ) : (
+                            <>
+                              <CardView hidden />
+                              <CardView hidden />
+                            </>
+                          )}
+                        </div>
                       )}
                     </div>
-                  )}
-                </>
+
+                    {/* Победитель / статус */}
+                    {pokerState.phase === 'finished' && pokerState.winners.length > 0 && (
+                      <div className="winner-banner">
+                        🏆 Победитель:{' '}
+                        {pokerState.winners
+                          .map((id) => {
+                            const pl = pokerPlayers.find((x) => x.id === id)
+                            const hname = pokerState.handNames?.[String(id)]
+                            return `${pl?.firstName || 'Игрок'}${hname ? ` (${hname})` : ''}`
+                          })
+                          .join(', ')}
+                      </div>
+                    )}
+
+                    {pokerState.phase !== 'finished' && myPlayer && (
+                      <>
+                        {pokerState.myFolded ? (
+                          <div className="my-status">Вы сбросили карты. Ожидание следующей раздачи...</div>
+                        ) : pokerState.myTurn ? (
+                          <div className="action-bar">
+                            <button className="secondary-btn" onClick={() => handlePokerAction('fold')}>Фолд</button>
+                            {myToCall === 0 ? (
+                              <button className="green-btn" onClick={() => handlePokerAction('check')}>Чек</button>
+                            ) : (
+                              <button className="green-btn" onClick={() => handlePokerAction('call')}>Колл {myToCall}</button>
+                            )}
+                            <button className="orange-btn" onClick={() => handlePokerAction('raise')}>Рейз +{pokerState.bigBlind}</button>
+                          </div>
+                        ) : (
+                          <div className="my-status">Ожидание хода соперника...</div>
+                        )}
+                      </>
+                    )}
+
+                    {pokerState.phase === 'finished' && (
+                      <div className="my-status">Следующая раздача начнётся автоматически...</div>
+                    )}
+                  </div>
+                </div>
               ) : (
                 <div className="game-stage">
-                  <p className="hint" style={{ textAlign: 'center' }}>Ожидание старта раздачи. Она начнётся автоматически, как только турнир в статусе «Идёт» и в нём минимум 2 игрока.</p>
+                  <p className="hint" style={{ textAlign: 'center' }}>
+                    Ожидание старта раздачи. Она начнётся автоматически, как только турнир в статусе «Идёт» и в нём минимум 2 игрока с фишками.
+                  </p>
                 </div>
               )
             ) : (
@@ -632,7 +860,7 @@ function App() {
               </div>
             )}
 
-            <button className="secondary-btn" style={{ marginTop: 12 }} onClick={() => setGameId(null)}>Покинуть стол</button>
+            <button className="secondary-btn" style={{ marginTop: 10 }} onClick={() => setGameId(null)}>Покинуть стол</button>
           </div>
         </div>
       )}

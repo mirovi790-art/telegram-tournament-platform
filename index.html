@@ -144,6 +144,13 @@
       .form textarea { resize: vertical; }
       .input-flex { margin-top: 0; }
 
+      .form-row-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .form-row-2 label { margin-bottom: 6px; }
+
       .manage-box { margin-top: 12px; padding-top: 10px; border-top: 2px dashed #B6D6C4; }
       .requests-box { margin-top: 12px; padding: 10px; border-radius: 14px; background: #FFF6E6; border: 2px dashed #F5CE85; }
 
@@ -273,12 +280,12 @@
         left: 50%;
         top: 50%;
         transform: translate(-50%, -50%);
-        width: 78%;
+        width: 82%;
         display: flex;
         flex-direction: column;
         align-items: center;
         gap: 10px;
-        padding: 12px 8px;
+        padding: 14px 8px;
         border-radius: 18px;
         background: rgba(255, 255, 255, 0.10);
         border: 2px solid rgba(255, 255, 255, 0.25);
@@ -303,7 +310,6 @@
         font-weight: 900;
       }
 
-      /* Соперники */
       .opponent-seat {
         position: absolute;
         transform: translate(-50%, -50%);
@@ -314,7 +320,6 @@
         z-index: 5;
         text-align: center;
       }
-      .opponent-seat.is-folded { }
       .opponent-name {
         margin-top: 4px;
         font-size: 12px;
@@ -353,7 +358,7 @@
         gap: 4px;
       }
 
-      /* Бейджи действий игроков */
+      /* Бейджи действий */
       .action-badge {
         display: inline-block;
         padding: 3px 10px;
@@ -374,7 +379,6 @@
         100% { transform: scale(1); opacity: 1; }
       }
 
-      /* Позиционные бейджи (D / SB / BB) */
       .pos-badge {
         position: absolute;
         top: -3px;
@@ -391,7 +395,6 @@
       .pos-badge.sb { background: #DFF6E7; color: #0E7A4A; }
       .pos-badge.bb { background: #FFE6CC; color: #9A4A0F; }
 
-      /* Зона игрока */
       .my-zone {
         margin: 0 10px calc(10px + env(safe-area-inset-bottom)) 10px;
         border-radius: 20px;
@@ -442,18 +445,17 @@
         box-shadow: 0 3px 0 rgba(0,0,0,0.15);
       }
 
-      /* Таймер-пульсация */
       .avatar-timer-wrap.active { animation: pulseGlow 1.2s ease-in-out infinite; }
       @keyframes pulseGlow {
         0%, 100% { filter: drop-shadow(0 0 4px rgba(101, 206, 155, 0.55)); }
         50% { filter: drop-shadow(0 0 11px rgba(101, 206, 155, 0.95)); }
       }
 
-      /* 3D переворот карты */
+      /* ===== 3D ПЕРЕВОРОТ КАРТЫ (МЕДЛЕННЫЙ) ===== */
       .card-flip-container {
         position: relative;
         flex-shrink: 0;
-        perspective: 900px;
+        perspective: 1000px;
       }
       .card-flip-inner {
         position: relative;
@@ -463,7 +465,7 @@
         -webkit-transform-style: preserve-3d;
       }
       .card-flip-container.is-revealed .card-flip-inner {
-        animation: flipReveal 0.95s cubic-bezier(0.35, 0.0, 0.2, 1) forwards;
+        animation: flipReveal 1.5s cubic-bezier(0.42, 0, 0.18, 1) both;
       }
       .card-face {
         position: absolute;
@@ -475,11 +477,10 @@
         transform: rotateY(180deg);
       }
       @keyframes flipReveal {
-        0% { transform: rotateY(0deg); }
+        0%   { transform: rotateY(0deg); }
         100% { transform: rotateY(180deg); }
       }
 
-      /* Нижняя навигация */
       .bottom-nav {
         position: fixed; left: 0; right: 0; bottom: 0; display: flex;
         background: rgba(232, 244, 236, 0.97); backdrop-filter: blur(10px);

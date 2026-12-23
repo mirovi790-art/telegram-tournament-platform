@@ -11,6 +11,9 @@ const OWNER_USERNAME = 'Dimo0nchik'
 const WEBAPP_URL = 'https://bot-1798009298-9261-bart0s.bothost.tech'
 const BOT_TOKEN = '9110688511:AAF7MPwR6joRu6732IrBuG8hPD0ZwEQ8fvQ'
 
+const TURN_TIME_MS = 60_000       // 60 секунд на ход
+const AUTO_NEXT_HAND_DELAY = 4000 // пауза перед следующей раздачей после вскрытия
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.join(__dirname, 'dist')
 const DATA_FILE = path.join(__dirname, 'data.json')
@@ -44,6 +47,7 @@ function defaultDb() {
         participants: [],
         createdAt: new Date().toISOString(),
         pokerConfig: { startingStack: 1000, smallBlind: 10, bigBlind: 20 },
+        pokerStacks: null,
         gameState: null,
       },
     ],
@@ -170,7 +174,8 @@ function userInfo(uid) {
 function enrichTournament(t, viewerId) {
   return {
     ...t,
-    gameState: undefined, // состояние игры отдаём отдельно
+    gameState: undefined,
+    pokerStacks: undefined,
     participantsCount: t.participants.length,
     participantsInfo: t.participants.map(userInfo),
     adminsInfo: (t.admins || []).map(userInfo),
@@ -193,7 +198,7 @@ function resolveUserQuery(rawQuery) {
   return Object.values(db.users).find((u) => (u.username || '').toLowerCase() === uname) || null
 }
 
-// ===================== ПОКЕР: КАРТЫ И КОМБИНАЦИИ =====================
+// ===================== ПОКЕР: КАРТЫ =====================
 const RANKS = ['2','3','4','5','6','7','8','9','T','J','Q','K','A']
 const SUITS = ['s','h','d','c']
 const RANK_VALUES = { '2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'T':10,'J':11,'Q':12,'K':13,'A':14 }
@@ -210,9 +215,7 @@ function shuffle(arr) {
   }
   return arr
 }
-function parseCard(card) {
-  return { rank: RANK_VALUES[card[0]], suit: card[1], str: card }
-}
+function parseCard(card) { return { rank: RANK_VALUES[card[0]], suit: card[1], str: card } }
 
 function evaluate7(cards) {
   const parsed = cards.map(parseCard)
@@ -223,33 +226,21 @@ function evaluate7(cards) {
     bySuit[c.suit].push(c.rank)
   }
 
-  // Флеш
   let flushSuit = null
-  for (const s of SUITS) {
-    if (bySuit[s].length >= 5) { flushSuit = s; break }
-  }
+  for (const s of SUITS) if (bySuit[s].length >= 5) { flushSuit = s; break }
   let flushRanks = null
-  if (flushSuit) {
-    flushRanks = bySuit[flushSuit].slice().sort((a, b) => b - a)
-  }
+  if (flushSuit) flushRanks = bySuit[flushSuit].slice().sort((a, b) => b - a)
 
-  // Стрит
   function findStraight(ranks) {
     const uniq = [...new Set(ranks)].sort((a, b) => b - a)
-    // A-2-3-4-5
     if (uniq.includes(14)) uniq.push(1)
     const sorted = [...new Set(uniq)].sort((a, b) => b - a)
-    for (let i = 0; i < sorted.length - 4; i++) {
-      if (sorted[i] - sorted[i + 4] === 4) {
-        return sorted[i]
-      }
-    }
+    for (let i = 0; i < sorted.length - 4; i++) if (sorted[i] - sorted[i + 4] === 4) return sorted[i]
     return null
   }
 
   const straightHigh = findStraight(parsed.map((c) => c.rank))
 
-  // Стрит-флеш
   if (flushSuit) {
     const sfHigh = findStraight(bySuit[flushSuit])
     if (sfHigh) {
@@ -258,7 +249,6 @@ function evaluate7(cards) {
     }
   }
 
-  // Четвёрка
   let fourRank = null
   let threeRanks = []
   let pairRanks = []
@@ -276,47 +266,29 @@ function evaluate7(cards) {
     const kicker = Math.max(...parsed.filter((c) => c.rank !== fourRank).map((c) => c.rank))
     return { rank: 7, kickers: [fourRank, kicker], name: 'Каре' }
   }
-
-  // Фулл-хаус
   if (threeRanks.length > 0 && (pairRanks.length > 0 || threeRanks.length > 1)) {
     const three = threeRanks[0]
     let pair = pairRanks[0]
     if (!pair && threeRanks.length > 1) pair = threeRanks[1]
     return { rank: 6, kickers: [three, pair], name: 'Фулл-хаус' }
   }
-
-  // Флеш
-  if (flushRanks) {
-    return { rank: 5, kickers: flushRanks.slice(0, 5), name: 'Флеш' }
-  }
-
-  // Стрит
-  if (straightHigh) {
-    return { rank: 4, kickers: [straightHigh], name: 'Стрит' }
-  }
-
-  // Тройка
+  if (flushRanks) return { rank: 5, kickers: flushRanks.slice(0, 5), name: 'Флеш' }
+  if (straightHigh) return { rank: 4, kickers: [straightHigh], name: 'Стрит' }
   if (threeRanks.length > 0) {
     const three = threeRanks[0]
     const kickers = parsed.filter((c) => c.rank !== three).map((c) => c.rank).sort((a, b) => b - a).slice(0, 2)
     return { rank: 3, kickers: [three, ...kickers], name: 'Тройка' }
   }
-
-  // Две пары
   if (pairRanks.length >= 2) {
     const [p1, p2] = pairRanks
     const kicker = Math.max(...parsed.filter((c) => c.rank !== p1 && c.rank !== p2).map((c) => c.rank))
     return { rank: 2, kickers: [p1, p2, kicker], name: 'Две пары' }
   }
-
-  // Пара
   if (pairRanks.length === 1) {
     const p = pairRanks[0]
     const kickers = parsed.filter((c) => c.rank !== p).map((c) => c.rank).sort((a, b) => b - a).slice(0, 3)
     return { rank: 1, kickers: [p, ...kickers], name: 'Пара' }
   }
-
-  // Старшая карта
   const high = parsed.map((c) => c.rank).sort((a, b) => b - a).slice(0, 5)
   return { rank: 0, kickers: high, name: 'Старшая карта' }
 }
@@ -331,20 +303,17 @@ function compareHands(a, b) {
   return 0
 }
 
-// ===================== ПОКЕР: ИГРОВАЯ ЛОГИКА =====================
+// ===================== ПОКЕР: ЛОГИКА =====================
 function activePlayers(t) {
   if (!t.gameState) return []
   return Object.keys(t.gameState.players).filter((id) => !t.gameState.players[id].folded)
 }
-
-function getNextActive(t, fromId) {
-  const gs = t.gameState
-  const ids = Object.keys(gs.players).map(Number).sort((a, b) => a - b)
+function getNextActiveFrom(ids, fromId, players) {
   const startIdx = ids.indexOf(Number(fromId))
   for (let i = 1; i <= ids.length; i++) {
     const idx = (startIdx + i) % ids.length
     const pid = ids[idx]
-    const p = gs.players[pid]
+    const p = players[pid]
     if (!p.folded && !p.allIn) return pid
   }
   return null
@@ -354,12 +323,21 @@ function startPokerHand(t) {
   const participants = t.participants.filter((id) => db.users[id])
   if (participants.length < 2) throw new Error('Нужно минимум 2 участника')
 
+  // Инициализируем стеки при первой раздаче
+  if (!t.pokerStacks) {
+    t.pokerStacks = {}
+    for (const id of participants) t.pokerStacks[id] = t.pokerConfig.startingStack
+  }
+
+  const activeIds = participants.filter((id) => (t.pokerStacks[id] || 0) > 0)
+  if (activeIds.length < 2) throw new Error('Нужно минимум 2 игрока с фишками')
+
   const deck = shuffle(createDeck())
   const players = {}
-  for (const id of participants) {
+  for (const id of activeIds) {
     players[id] = {
       cards: [deck.pop(), deck.pop()],
-      stack: t.pokerConfig.startingStack,
+      stack: t.pokerStacks[id],
       bet: 0,
       folded: false,
       allIn: false,
@@ -373,7 +351,6 @@ function startPokerHand(t) {
   const sbId = ids[(dealerIdx + 1) % ids.length]
   const bbId = ids[(dealerIdx + 2) % ids.length]
 
-  // Блайнды
   const sb = players[sbId]
   const bb = players[bbId]
   const sbAmount = Math.min(t.pokerConfig.smallBlind, sb.stack)
@@ -393,57 +370,28 @@ function startPokerHand(t) {
     pot,
     currentBet,
     currentPlayerId: firstPlayerId,
-    dealerId,
-    sbId,
-    bbId,
+    dealerId, sbId, bbId,
     turnStartedAt: Date.now(),
     winners: [],
     showdownHands: null,
+    finishedAt: null,
+    handNumber: (t.gameState?.handNumber || 0) + 1,
   }
-}
-
-function getNextActiveFrom(ids, fromId, players) {
-  const startIdx = ids.indexOf(Number(fromId))
-  for (let i = 1; i <= ids.length; i++) {
-    const idx = (startIdx + i) % ids.length
-    const pid = ids[idx]
-    const p = players[pid]
-    if (!p.folded && !p.allIn) return pid
-  }
-  return null
 }
 
 function endStreet(t) {
   const gs = t.gameState
-  // Сбрасываем bet
-  for (const pid of Object.keys(gs.players)) {
-    gs.players[pid].bet = 0
-    gs.players[pid].acted = false
-  }
+  for (const pid of Object.keys(gs.players)) { gs.players[pid].bet = 0; gs.players[pid].acted = false }
   gs.currentBet = 0
 
   const active = activePlayers(t)
-  if (active.length <= 1) {
-    // Все сбросили
-    finishShowdown(t)
-    return
-  }
+  if (active.length <= 1) { finishShowdown(t); return }
 
-  if (gs.phase === 'preflop') {
-    gs.phase = 'flop'
-    gs.communityCards.push(gs.deck.pop(), gs.deck.pop(), gs.deck.pop())
-  } else if (gs.phase === 'flop') {
-    gs.phase = 'turn'
-    gs.communityCards.push(gs.deck.pop())
-  } else if (gs.phase === 'turn') {
-    gs.phase = 'river'
-    gs.communityCards.push(gs.deck.pop())
-  } else if (gs.phase === 'river') {
-    finishShowdown(t)
-    return
-  }
+  if (gs.phase === 'preflop') { gs.phase = 'flop'; gs.communityCards.push(gs.deck.pop(), gs.deck.pop(), gs.deck.pop()) }
+  else if (gs.phase === 'flop') { gs.phase = 'turn'; gs.communityCards.push(gs.deck.pop()) }
+  else if (gs.phase === 'turn') { gs.phase = 'river'; gs.communityCards.push(gs.deck.pop()) }
+  else if (gs.phase === 'river') { finishShowdown(t); return }
 
-  // Ход с первого активного после дилера
   const ids = Object.keys(gs.players).map(Number).sort((a, b) => a - b)
   gs.currentPlayerId = getNextActiveFrom(ids, gs.dealerId, gs.players)
   gs.turnStartedAt = Date.now()
@@ -452,7 +400,12 @@ function endStreet(t) {
 function finishShowdown(t) {
   const gs = t.gameState
   const active = activePlayers(t)
-  if (active.length === 0) { gs.phase = 'finished'; return }
+  if (active.length === 0) {
+    gs.phase = 'finished'
+    gs.finishedAt = Date.now()
+    updateStacksFromGame(t)
+    return
+  }
 
   if (active.length === 1) {
     const winner = Number(active[0])
@@ -461,10 +414,11 @@ function finishShowdown(t) {
     gs.pot = 0
     gs.phase = 'finished'
     gs.showdownHands = null
+    gs.finishedAt = Date.now()
+    updateStacksFromGame(t)
     return
   }
 
-  // Сравнение
   const hands = {}
   for (const pid of active) {
     const p = gs.players[pid]
@@ -473,12 +427,8 @@ function finishShowdown(t) {
   let best = null
   let winners = []
   for (const pid of active) {
-    if (!best || compareHands(hands[pid], best) > 0) {
-      best = hands[pid]
-      winners = [Number(pid)]
-    } else if (compareHands(hands[pid], best) === 0) {
-      winners.push(Number(pid))
-    }
+    if (!best || compareHands(hands[pid], best) > 0) { best = hands[pid]; winners = [Number(pid)] }
+    else if (compareHands(hands[pid], best) === 0) winners.push(Number(pid))
   }
   const share = Math.floor(gs.pot / winners.length)
   for (const w of winners) gs.players[w].stack += share
@@ -488,6 +438,17 @@ function finishShowdown(t) {
   gs.winners = winners
   gs.phase = 'finished'
   gs.showdownHands = hands
+  gs.finishedAt = Date.now()
+  updateStacksFromGame(t)
+}
+
+function updateStacksFromGame(t) {
+  const gs = t.gameState
+  if (!gs) return
+  t.pokerStacks = t.pokerStacks || {}
+  for (const pid of Object.keys(gs.players)) {
+    t.pokerStacks[pid] = gs.players[pid].stack
+  }
 }
 
 function applyPokerAction(t, userId, action) {
@@ -518,10 +479,7 @@ function applyPokerAction(t, userId, action) {
     p.bet += need
     gs.pot += need
     gs.currentBet = newBet
-    // Все остальные должны снова ответить
-    for (const pid of Object.keys(gs.players)) {
-      if (Number(pid) !== userId) gs.players[pid].acted = false
-    }
+    for (const pid of Object.keys(gs.players)) if (Number(pid) !== userId) gs.players[pid].acted = false
   } else {
     throw new Error('Неизвестное действие')
   }
@@ -535,7 +493,6 @@ function applyPokerAction(t, userId, action) {
     return
   }
 
-  // Проверяем, все ли уравняли
   const allActed = active.every((pid) => {
     const pl = gs.players[pid]
     return pl.acted && (pl.bet === gs.currentBet || pl.allIn)
@@ -550,12 +507,31 @@ function applyPokerAction(t, userId, action) {
   }
 }
 
-// Авто-таймаут
+// ===================== АВТОСТАРТ И ТАЙМЕРЫ =====================
+function maybeAutoStartPoker(t) {
+  if (t.gameType !== 'poker') return false
+  if (t.status !== 'live') return false
+  const gs = t.gameState
+  if (gs && gs.phase !== 'finished') return false
+  if (gs && gs.phase === 'finished' && gs.finishedAt && Date.now() - gs.finishedAt < AUTO_NEXT_HAND_DELAY) return false
+  try {
+    startPokerHand(t)
+    return true
+  } catch {
+    return false
+  }
+}
+
 setInterval(() => {
   let changed = false
   for (const t of db.tournaments) {
+    // Автостарт новой раздачи, если пора
+    if (t.gameType === 'poker' && t.status === 'live') {
+      if (maybeAutoStartPoker(t)) { changed = true; continue }
+    }
+    // Автотаймаут хода
     if (!t.gameState || t.gameState.phase === 'finished') continue
-    if (Date.now() - t.gameState.turnStartedAt > 120000) {
+    if (Date.now() - t.gameState.turnStartedAt > TURN_TIME_MS) {
       try {
         const pid = t.gameState.currentPlayerId
         if (pid) {
@@ -564,11 +540,11 @@ setInterval(() => {
           applyPokerAction(t, pid, toCall === 0 ? 'check' : 'fold')
           changed = true
         }
-      } catch (e) { /* ignore */ }
+      } catch {}
     }
   }
   if (changed) commit('poker')
-}, 5000)
+}, 3000)
 
 // ===================== ХЕЛПЕРЫ =====================
 function sendJson(res, status, data) {
@@ -611,10 +587,7 @@ const server = http.createServer(async (req, res) => {
     const pathname = urlObj.pathname
 
     if (pathname === '/api/events' && req.method === 'GET') {
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
-      })
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' })
       res.write(`event: connected\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`)
       sseClients.add(res)
       req.on('close', () => sseClients.delete(res))
@@ -623,20 +596,15 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith('/api/')) {
       const user = getAuthUser(req)
-
       if (pathname === '/api/me' && req.method === 'GET') {
         if (!user) return sendJson(res, 200, { authenticated: false, role: 'guest', user: null, isOwner: false, ownerId: OWNER_ID })
         return sendJson(res, 200, { authenticated: true, role: getRole(user.id), isOwner: user.id === OWNER_ID, ownerId: OWNER_ID, user })
       }
-
       if (!user) return sendJson(res, 401, { error: 'Требуется авторизация Telegram' })
       const role = getRole(user.id)
       if (role === 'banned') return sendJson(res, 403, { error: 'Доступ к платформе ограничен владельцем' })
 
-      // Объявления
-      if (pathname === '/api/announcements' && req.method === 'GET') {
-        return sendJson(res, 200, { announcements: db.announcements.slice(0, 20) })
-      }
+      if (pathname === '/api/announcements' && req.method === 'GET') return sendJson(res, 200, { announcements: db.announcements.slice(0, 20) })
       if (pathname === '/api/announcements' && req.method === 'POST') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
         const body = await readJsonBody(req)
@@ -658,11 +626,8 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true })
       }
 
-      // Турниры
       if (pathname === '/api/tournaments' && req.method === 'GET') {
-        const list = db.tournaments
-          .filter((t) => (role === 'owner' || role === 'admin' ? true : t.status !== 'draft'))
-          .map((t) => enrichTournament(t, user.id))
+        const list = db.tournaments.filter((t) => (role === 'owner' || role === 'admin' ? true : t.status !== 'draft')).map((t) => enrichTournament(t, user.id))
         return sendJson(res, 200, { tournaments: list })
       }
 
@@ -683,6 +648,7 @@ const server = http.createServer(async (req, res) => {
           endAt: null, createdBy: user.id, admins: [], participants: [],
           createdAt: new Date().toISOString(),
           pokerConfig: { startingStack: 1000, smallBlind: 10, bigBlind: 20 },
+          pokerStacks: null,
           gameState: null,
         }
         db.tournaments.unshift(tournament)
@@ -691,7 +657,6 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 201, { tournament: enrichTournament(tournament, user.id) })
       }
 
-      // Статус
       const statusMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/status$/)
       if (statusMatch && req.method === 'PATCH') {
         const id = decodeURIComponent(statusMatch[1])
@@ -704,15 +669,15 @@ const server = http.createServer(async (req, res) => {
         if (!allowed.includes(body.status)) return sendJson(res, 400, { error: 'Недопустимый статус' })
         t.status = body.status
         if (body.status === 'finished' && !t.endAt) t.endAt = new Date().toISOString()
-        if (body.status !== 'live' && t.gameType === 'poker') {
-          // при выходе из live можно сбросить игру? оставим как есть
+        // При переходе в live — сразу пытаемся стартовать покер
+        if (body.status === 'live' && t.gameType === 'poker') {
+          maybeAutoStartPoker(t)
         }
         logAudit(user.id, 'tournament.status', { tournamentId: t.id, status: t.status })
         commit('tournaments')
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
 
-      // Вступить / выйти
       const joinMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/join$/)
       if (joinMatch && req.method === 'POST') {
         const id = decodeURIComponent(joinMatch[1])
@@ -738,7 +703,6 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
 
-      // Админы
       const adminMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/admins$/)
       if (adminMatch && req.method === 'PATCH') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
@@ -757,7 +721,6 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
 
-      // Удалить
       const deleteMatch = pathname.match(/^\/api\/tournaments\/([^/]+)$/)
       if (deleteMatch && req.method === 'DELETE') {
         const id = decodeURIComponent(deleteMatch[1])
@@ -771,28 +734,23 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true })
       }
 
-      // ===================== ПОКЕР API =====================
-      // Старт раздачи
+      // ===== ПОКЕР API =====
       const pokerStartMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/start$/)
       if (pokerStartMatch && req.method === 'POST') {
         const id = decodeURIComponent(pokerStartMatch[1])
         const t = db.tournaments.find((x) => x.id === id)
         if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (t.gameType !== 'poker') return sendJson(res, 400, { error: 'Это не покерный турнир' })
-        const canManage = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id))
-        if (!canManage) return sendJson(res, 403, { error: 'Только владелец/админ' })
         if (t.status !== 'live') return sendJson(res, 400, { error: 'Турнир должен быть в статусе «Идёт»' })
+        if (t.gameState && t.gameState.phase !== 'finished') return sendJson(res, 400, { error: 'Раздача уже идёт' })
         try {
           startPokerHand(t)
           logAudit(user.id, 'poker.start', { tournamentId: t.id })
           commit('poker')
           return sendJson(res, 200, { ok: true })
-        } catch (e) {
-          return sendJson(res, 400, { error: e.message })
-        }
+        } catch (e) { return sendJson(res, 400, { error: e.message }) }
       }
 
-      // Состояние
       const pokerStateMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
       if (pokerStateMatch && req.method === 'GET') {
         const id = decodeURIComponent(pokerStateMatch[1])
@@ -810,7 +768,7 @@ const server = http.createServer(async (req, res) => {
           const u = userInfo(Number(pid))
           let cards = null
           if (isShowdown || Number(pid) === myId) cards = p.cards
-          else if (gs.showdownHands && gs.showdownHands[pid]) cards = p.cards // если вскрытие
+          else if (gs.showdownHands && gs.showdownHands[pid]) cards = p.cards
           return {
             ...u,
             stack: p.stack,
@@ -818,6 +776,9 @@ const server = http.createServer(async (req, res) => {
             folded: p.folded,
             cards,
             isCurrent: gs.currentPlayerId === Number(pid),
+            isDealer: gs.dealerId === Number(pid),
+            isSB: gs.sbId === Number(pid),
+            isBB: gs.bbId === Number(pid),
           }
         })
 
@@ -829,7 +790,10 @@ const server = http.createServer(async (req, res) => {
             currentBet: gs.currentBet,
             currentPlayerId: gs.currentPlayerId,
             turnStartedAt: gs.turnStartedAt,
+            turnLimitMs: TURN_TIME_MS,
             winners: gs.winners,
+            handNumber: gs.handNumber || 1,
+            finishedAt: gs.finishedAt,
             myCards: myPlayer ? myPlayer.cards : [],
             myTurn: gs.currentPlayerId === myId,
             myFolded: myPlayer ? myPlayer.folded : false,
@@ -838,7 +802,6 @@ const server = http.createServer(async (req, res) => {
         })
       }
 
-      // Действие
       const pokerActionMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/action$/)
       if (pokerActionMatch && req.method === 'POST') {
         const id = decodeURIComponent(pokerActionMatch[1])
@@ -851,12 +814,9 @@ const server = http.createServer(async (req, res) => {
           applyPokerAction(t, user.id, action)
           commit('poker')
           return sendJson(res, 200, { ok: true })
-        } catch (e) {
-          return sendJson(res, 400, { error: e.message })
-        }
+        } catch (e) { return sendJson(res, 400, { error: e.message }) }
       }
 
-      // Обзор владельца
       if (pathname === '/api/owner/overview' && req.method === 'GET') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только для владельца' })
         return sendJson(res, 200, { usersCount: Object.keys(db.users).length, tournamentsCount: db.tournaments.length, announcements: db.announcements })
@@ -893,7 +853,6 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { error: 'API route not found' })
     }
 
-    // Статика
     const urlPath = decodeURIComponent(pathname)
     let filePath = path.join(DIST_DIR, urlPath === '/' ? 'index.html' : urlPath)
     if (!filePath.startsWith(DIST_DIR)) { res.writeHead(403); res.end('Forbidden'); return }

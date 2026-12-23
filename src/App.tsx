@@ -6,10 +6,15 @@ type Role = 'owner' | 'admin' | 'participant' | 'banned' | 'guest'
 interface TgUser { id: number; firstName?: string; lastName?: string; username?: string; photoUrl?: string }
 interface MeResponse { authenticated: boolean; role: Role; isOwner: boolean; ownerId: number; user: TgUser | null }
 interface ParticipantInfo { id: number; firstName: string; username: string; photoUrl?: string }
+interface JoinRequestInfo extends ParticipantInfo { createdAt: string }
 interface Tournament {
   id: string; title: string; description: string; rules: string
   gameType: 'wheel' | 'poker'
   status: 'draft' | 'scheduled' | 'open' | 'live' | 'finished' | 'cancelled'
+  visibility?: 'public' | 'private'
+  joinRequestsCount?: number
+  joinRequestsInfo?: JoinRequestInfo[]
+  myRequestStatus?: string | null
   startAt: string; endAt: string | null; createdBy: number; admins: number[]; participants: number[]; createdAt: string
   participantsCount?: number; participantsInfo?: ParticipantInfo[]; adminsInfo?: ParticipantInfo[]
   joined?: boolean; canManage?: boolean
@@ -40,6 +45,7 @@ interface LobbyData {
   remainingWithChips: number
 }
 
+interface LastAction { type: 'check' | 'call' | 'raise' | 'fold'; amount?: number }
 interface PokerPlayer extends ParticipantInfo {
   stack: number
   bet: number
@@ -49,6 +55,7 @@ interface PokerPlayer extends ParticipantInfo {
   isDealer: boolean
   isSB: boolean
   isBB: boolean
+  lastAction?: LastAction | null
 }
 interface PokerState {
   phase: string
@@ -71,7 +78,7 @@ interface PokerState {
 }
 
 const STATUS_LABELS: Record<Tournament['status'], string> = {
-  draft: 'Черновик (скрыт)', scheduled: 'Запланирован', open: 'Открыт', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён',
+  draft: 'Черновик', scheduled: 'Запланирован', open: 'Открыт', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён',
 }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо', poker: 'Покер' }
 const ACTION_LABELS: Record<string, string> = {
@@ -79,6 +86,7 @@ const ACTION_LABELS: Record<string, string> = {
   'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.admin.add': 'Назначен админ',
   'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан',
   'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера',
+  'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена',
 }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -103,10 +111,10 @@ function initials(name: string) {
   return (parts[0][0] + parts[1][0]).toUpperCase()
 }
 
-// ===== АВАТАР С КРУГОВЫМ ТАЙМЕРОМ =====
+// ===== АВАТАР С ТАЙМЕРОМ =====
 function Avatar({
-  photoUrl, name, size = 26, timeLeftMs, totalMs, active = false,
-}: { photoUrl?: string; name: string; size?: number; timeLeftMs?: number; totalMs?: number; active?: boolean }) {
+  photoUrl, name, size = 26, timeLeftMs, totalMs, active = false, dimmed = false,
+}: { photoUrl?: string; name: string; size?: number; timeLeftMs?: number; totalMs?: number; active?: boolean; dimmed?: boolean }) {
   const showTimer = typeof timeLeftMs === 'number' && typeof totalMs === 'number' && totalMs > 0
   const stroke = 4
   const r = size / 2
@@ -123,18 +131,32 @@ function Avatar({
     ? <img src={photoUrl} alt={name} style={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', display: 'block' }} />
     : <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.42 }}>{initials(name)}</span>
 
+  const wrapperStyle: React.CSSProperties = {
+    borderRadius: '50%',
+    flexShrink: 0,
+    transition: 'filter 0.35s ease, opacity 0.35s ease, transform 0.35s ease',
+    ...(dimmed ? { filter: 'grayscale(0.85) brightness(0.7)', opacity: 0.55, transform: 'scale(0.92)' } : {})
+  }
+
   if (!showTimer) {
-    return <div style={{ borderRadius: '50%', flexShrink: 0 }}>{inner}</div>
+    return <div style={wrapperStyle}>{inner}</div>
   }
 
   return (
     <div
       className={`avatar-timer-wrap ${active ? 'active' : ''}`}
-      style={{ position: 'relative', width: size + stroke * 2, height: size + stroke * 2, flexShrink: 0 }}
+      style={{
+        position: 'relative',
+        width: size + stroke * 2,
+        height: size + stroke * 2,
+        flexShrink: 0,
+        transition: 'filter 0.35s ease, opacity 0.35s ease, transform 0.35s ease',
+        ...(dimmed ? { filter: 'grayscale(0.85) brightness(0.7)', opacity: 0.55, transform: 'scale(0.92)' } : {})
+      }}
     >
       <svg width={size + stroke * 2} height={size + stroke * 2}
         style={{ position: 'absolute', top: 0, left: 0, transform: 'rotate(-90deg)' }}>
-        <circle cx={r + stroke} cy={r + stroke} r={nr} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth={stroke} />
+        <circle cx={r + stroke} cy={r + stroke} r={nr} fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth={stroke} />
         <circle
           cx={r + stroke} cy={r + stroke} r={nr}
           fill="none" stroke={color} strokeWidth={stroke}
@@ -146,35 +168,68 @@ function Avatar({
   )
 }
 
-// ===== КАРТА =====
-function CardView({ card, hidden = false, small = false, board = false }: { card?: string | null; hidden?: boolean; small?: boolean; board?: boolean }) {
-  const w = board ? 40 : small ? 32 : 54
-  const h = board ? 58 : small ? 46 : 78
-  if (hidden || !card) {
-    return (
-      <div style={{
-        width: w, height: h, borderRadius: 8,
-        background: 'linear-gradient(135deg, #6B4FD1, #8B6FE8)',
-        border: '2px solid #4A34A0', display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: '#fff', fontWeight: 800, fontSize: board ? 16 : small ? 12 : 18, boxShadow: '0 3px 0 #3D2A8A'
-      }}>?</div>
-    )
-  }
-  const rank = card[0]
-  const suit = card[1]
-  const suitSymbol = suit === 's' ? '♠' : suit === 'h' ? '♥' : suit === 'd' ? '♦' : '♣'
-  const color = suit === 'h' || suit === 'd' ? '#D7263D' : '#22303A'
+// ===== КАРТА С ПЛАВНЫМ ПЕРЕВОРОТОМ =====
+function CardFlip({
+  card, revealed, width = 56, height = 80, small = false, board = false,
+}: { card?: string | null; revealed: boolean; width?: number; height?: number; small?: boolean; board?: boolean }) {
+  const rankFont = board ? 20 : small ? 13 : 22
+  const suitFont = board ? 22 : small ? 14 : 26
+
+  const suitSymbol = card ? (card[1] === 's' ? '♠' : card[1] === 'h' ? '♥' : card[1] === 'd' ? '♦' : '♣') : ''
+  const color = card && (card[1] === 'h' || card[1] === 'd') ? '#D7263D' : '#22303A'
+
   return (
-    <div style={{
-      width: w, height: h, borderRadius: 8, background: '#FFFDF6',
-      border: '2px solid #E6D7B8', display: 'flex', flexDirection: 'column',
-      alignItems: 'center', justifyContent: 'center', color,
-      fontWeight: 800, fontSize: board ? 16 : small ? 13 : 20, boxShadow: '0 3px 0 #D8C5A0'
-    }}>
-      <span>{rank}</span>
-      <span style={{ fontSize: board ? 16 : small ? 13 : 22, lineHeight: 1 }}>{suitSymbol}</span>
+    <div
+      className={`card-flip-container ${revealed ? 'is-revealed' : ''}`}
+      style={{ width, height }}
+    >
+      <div className="card-flip-inner">
+        <div
+          className="card-face card-back"
+          style={{
+            borderRadius: 10,
+            border: '2px solid #4A34A0',
+            background: 'linear-gradient(135deg, #6B4FD1, #8B6FE8)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            color: '#fff', fontWeight: 900, fontSize: small ? 14 : 22,
+            boxShadow: '0 3px 0 #3D2A8A'
+          }}
+        >?</div>
+        <div
+          className="card-face card-front"
+          style={{
+            borderRadius: 10,
+            border: '2px solid #E6D7B8',
+            background: '#FFFDF6',
+            display: 'flex', flexDirection: 'column',
+            alignItems: 'center', justifyContent: 'center',
+            color, fontWeight: 900,
+            fontSize: rankFont,
+            boxShadow: '0 3px 0 #D8C5A0'
+          }}
+        >
+          {card ? (
+            <>
+              <span style={{ lineHeight: 1 }}>{card[0]}</span>
+              <span style={{ fontSize: suitFont, lineHeight: 1 }}>{suitSymbol}</span>
+            </>
+          ) : null}
+        </div>
+      </div>
     </div>
   )
+}
+
+// Бейдж действия игрока (чек / колл / рейз)
+function ActionBadge({ action }: { action: LastAction | null | undefined }) {
+  if (!action) return null
+  if (action.type === 'fold') return null
+  let label = ''
+  let cls = 'action-badge'
+  if (action.type === 'check') { label = 'Чек'; cls += ' is-check' }
+  else if (action.type === 'call') { label = `Колл ${action.amount}`; cls += ' is-call' }
+  else if (action.type === 'raise') { label = `Рейз ${action.amount}`; cls += ' is-raise' }
+  return <div className={cls}>{label}</div>
 }
 
 // Расстановка соперников по дуге овала (вид от первого лица)
@@ -182,7 +237,7 @@ function getOpponentSeat(total: number, index: number) {
   if (total <= 0) return { left: '50%', top: '12%' }
   if (total === 1) return { left: '50%', top: '12%' }
   if (total === 2) {
-    return index === 0 ? { left: '26%', top: '20%' } : { left: '74%', top: '20%' }
+    return index === 0 ? { left: '26%', top: '22%' } : { left: '74%', top: '22%' }
   }
   const startDeg = 150
   const endDeg = 390
@@ -192,12 +247,10 @@ function getOpponentSeat(total: number, index: number) {
   const cy = 50
   const rx = 40
   const ry = 34
-  const left = cx + rx * Math.cos(rad)
-  const top = cy + ry * Math.sin(rad)
-  return { left: `${left}%`, top: `${top}%` }
+  return { left: `${cx + rx * Math.cos(rad)}%`, top: `${cy + ry * Math.sin(rad)}%` }
 }
 
-// ===== ПОЛНОЭКРАННЫЙ ПОКЕРНЫЙ СТОЛ =====
+// ===== ПОЛНОЭКРАННЫЙ ПОКЕР =====
 function PokerFullscreen({
   tournament, pokerState, myId, tick, onExit, onAction,
 }: {
@@ -231,9 +284,12 @@ function PokerFullscreen({
             {Array.from({ length: 5 }).map((_, i) => {
               const c = pokerState?.communityCards[i]
               return (
-                <div key={`board-${i}-${c || 'hidden'}`} className="card-appear" style={{ animationDelay: `${i * 70}ms` }}>
-                  <CardView card={c} hidden={!c} board />
-                </div>
+                <CardFlip
+                  key={`board-${i}-${c || 'hidden'}`}
+                  card={c}
+                  revealed={!!c}
+                  board
+                />
               )
             })}
           </div>
@@ -255,32 +311,49 @@ function PokerFullscreen({
           const timeLeft = isCurrent && pokerState
             ? Math.max(0, pokerState.turnLimitMs - (tick - pokerState.turnStartedAt))
             : undefined
+          const dimmed = p.folded
           return (
-            <div key={p.id} className={`opponent-seat ${p.folded ? 'is-folded' : ''}`} style={{ left: pos.left, top: pos.top }}>
-              <Avatar
-                photoUrl={p.photoUrl}
-                name={p.firstName}
-                size={44}
-                timeLeftMs={timeLeft}
-                totalMs={pokerState?.turnLimitMs}
-                active={isCurrent}
-              />
+            <div
+              key={p.id}
+              className={`opponent-seat ${p.folded ? 'is-folded' : ''}`}
+              style={{ left: pos.left, top: pos.top }}
+            >
+              <ActionBadge action={p.lastAction} />
+              <div style={{ position: 'relative' }}>
+                <Avatar
+                  photoUrl={p.photoUrl}
+                  name={p.firstName}
+                  size={46}
+                  timeLeftMs={timeLeft}
+                  totalMs={pokerState?.turnLimitMs}
+                  active={isCurrent}
+                  dimmed={dimmed}
+                />
+                {p.isDealer && <span className="pos-badge dealer">D</span>}
+                {p.isSB && !p.isDealer && <span className="pos-badge sb">SB</span>}
+                {p.isBB && !p.isDealer && !p.isSB && <span className="pos-badge bb">BB</span>}
+              </div>
               <div className="opponent-name">{p.firstName}</div>
               <div className="opponent-stack">{p.stack} 🪙</div>
-              {p.bet > 0 && <div className="bet-bubble">{p.bet}</div>}
+              {p.bet > 0 && !p.folded && <div className="bet-bubble">{p.bet}</div>}
               <div className="opponent-cards">
                 {p.cards
                   ? p.cards.map((c, i) => (
-                      <div key={`opp-${p.id}-${i}-${c || 'hidden'}`} className="card-appear">
-                        <CardView card={c} small />
-                      </div>
+                      <CardFlip
+                        key={`opp-${p.id}-${i}-${c}`}
+                        card={c}
+                        revealed={true}
+                        width={36}
+                        height={52}
+                        small
+                      />
                     ))
                   : (
                     <>
-                      <div key={`opp-${p.id}-h0`} className="card-appear"><CardView hidden small /></div>
-                      <div key={`opp-${p.id}-h1`} className="card-appear"><CardView hidden small /></div>
+                      <CardFlip key={`opp-${p.id}-h0`} revealed={false} width={36} height={52} small />
+                      <CardFlip key={`opp-${p.id}-h1`} revealed={false} width={36} height={52} small />
                     </>
-                  )}
+                  )
               </div>
             </div>
           )
@@ -291,17 +364,29 @@ function PokerFullscreen({
         <div className="my-zone-top">
           {myPlayer ? (
             <>
-              <Avatar
-                photoUrl={myPlayer.photoUrl}
-                name={myPlayer.firstName}
-                size={56}
-                timeLeftMs={pokerState?.myTurn ? Math.max(0, (pokerState?.turnLimitMs || 0) - (tick - (pokerState?.turnStartedAt || 0))) : undefined}
-                totalMs={pokerState?.turnLimitMs}
-                active={!!pokerState?.myTurn}
-              />
+              <div style={{ position: 'relative' }}>
+                <Avatar
+                  photoUrl={myPlayer.photoUrl}
+                  name={myPlayer.firstName}
+                  size={58}
+                  timeLeftMs={pokerState?.myTurn ? Math.max(0, (pokerState?.turnLimitMs || 0) - (tick - (pokerState?.turnStartedAt || 0))) : undefined}
+                  totalMs={pokerState?.turnLimitMs}
+                  active={!!pokerState?.myTurn}
+                  dimmed={myPlayer.folded}
+                />
+                {myPlayer.isDealer && <span className="pos-badge dealer">D</span>}
+                {myPlayer.isSB && !myPlayer.isDealer && <span className="pos-badge sb">SB</span>}
+                {myPlayer.isBB && !myPlayer.isDealer && !myPlayer.isSB && <span className="pos-badge bb">BB</span>}
+              </div>
               <div className="my-info">
-                <p><strong>{myPlayer.firstName}</strong> {pokerState?.myTurn && <span className="turn-label">● ваш ход</span>}</p>
+                <p>
+                  <strong>{myPlayer.firstName}</strong>
+                  {pokerState?.myTurn && <span className="turn-label">● ваш ход</span>}
+                </p>
                 <p className="hint">Стек: {myPlayer.stack} 🪙 {myPlayer.bet > 0 ? `· Ставка: ${myPlayer.bet}` : ''}</p>
+                {myPlayer.lastAction && myPlayer.lastAction.type !== 'fold' && (
+                  <div style={{ marginTop: 4 }}><ActionBadge action={myPlayer.lastAction} /></div>
+                )}
               </div>
             </>
           ) : (
@@ -311,14 +396,12 @@ function PokerFullscreen({
             <div className="my-cards">
               {pokerState?.myCards?.length && !pokerState?.myFolded
                 ? pokerState.myCards.map((c, i) => (
-                    <div key={`my-${i}-${c}`} className="card-appear">
-                      <CardView card={c} />
-                    </div>
+                    <CardFlip key={`my-${i}-${c}`} card={c} revealed={true} width={56} height={80} />
                   ))
                 : (
                   <>
-                    <div key="my-h0" className="card-appear"><CardView hidden /></div>
-                    <div key="my-h1" className="card-appear"><CardView hidden /></div>
+                    <CardFlip key="my-h0" revealed={false} width={56} height={80} />
+                    <CardFlip key="my-h1" revealed={false} width={56} height={80} />
                   </>
                 )}
             </div>
@@ -388,7 +471,8 @@ function App() {
   const [newDesc, setNewDesc] = useState('')
   const [newRules, setNewRules] = useState('')
   const [newStartAt, setNewStartAt] = useState('')
-  const [newStatus, setNewStatus] = useState<Tournament['status']>('open')
+  const [newStatus, setNewStatus] = useState<'draft' | 'open'>('open')
+  const [newVisibility, setNewVisibility] = useState<'public' | 'private'>('public')
 
   const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit'>('main')
   const [annText, setAnnText] = useState('')
@@ -476,6 +560,15 @@ function App() {
   const handleJoin = async (id: string) => {
     try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/join`, { method: 'POST' }); showTempNotice('Вы вступили'); setSelectedId(id); await loadData(true) } catch (e: any) { setError(e.message) }
   }
+  const handleApply = async (id: string) => {
+    try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/apply`, { method: 'POST' }); showTempNotice('Заявка отправлена'); await loadData(true) } catch (e: any) { setError(e.message) }
+  }
+  const handleApproveRequest = async (tid: string, uid: number) => {
+    try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(tid)}/requests/${uid}/approve`, { method: 'POST' }); showTempNotice('Заявка одобрена'); await loadData(true) } catch (e: any) { setError(e.message) }
+  }
+  const handleRejectRequest = async (tid: string, uid: number) => {
+    try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(tid)}/requests/${uid}/reject`, { method: 'POST' }); showTempNotice('Заявка отклонена'); await loadData(true) } catch (e: any) { setError(e.message) }
+  }
   const handleLeave = async (id: string) => {
     try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/leave`, { method: 'POST' }); showTempNotice('Вы вышли'); await loadData(true) } catch (e: any) { setError(e.message) }
   }
@@ -493,9 +586,17 @@ function App() {
       setError(null)
       const res = await apiFetch<{ tournament: Tournament }>('/api/tournaments', {
         method: 'POST',
-        body: JSON.stringify({ title: newTitle.trim(), gameType: newType, description: newDesc.trim(), rules: newRules.trim(), status: newStatus, startAt: newStartAt ? new Date(newStartAt).toISOString() : undefined }),
+        body: JSON.stringify({
+          title: newTitle.trim(),
+          gameType: newType,
+          description: newDesc.trim(),
+          rules: newRules.trim(),
+          status: newStatus,
+          visibility: newVisibility,
+          startAt: newStartAt ? new Date(newStartAt).toISOString() : undefined,
+        }),
       })
-      setNewTitle(''); setNewDesc(''); setNewRules(''); setNewStartAt(''); setNewStatus('open'); setShowCreate(false)
+      setNewTitle(''); setNewDesc(''); setNewRules(''); setNewStartAt(''); setNewStatus('open'); setNewVisibility('public'); setShowCreate(false)
       showTempNotice('Турнир создан'); setTab('tournaments'); await loadData(true)
       if (res?.tournament?.id) setSelectedId(res.tournament.id)
     } catch (e: any) { setError(e.message) }
@@ -596,44 +697,76 @@ function App() {
               <label>Описание<textarea value={newDesc} onChange={(e) => setNewDesc(e.target.value)} rows={2} /></label>
               <label>Правила<textarea value={newRules} onChange={(e) => setNewRules(e.target.value)} rows={2} /></label>
               <label>Время начала<input type="datetime-local" value={newStartAt} onChange={(e) => setNewStartAt(e.target.value)} /></label>
-              <label>Статус<select value={newStatus} onChange={(e) => setNewStatus(e.target.value as Tournament['status'])}><option value="draft">Черновик (скрыт)</option><option value="scheduled">Запланирован</option><option value="open">Открыт</option></select></label>
+              <label>
+                Статус при создании
+                <select value={newStatus} onChange={(e) => setNewStatus(e.target.value as 'draft' | 'open')}>
+                  <option value="draft">Черновик (скрыт)</option>
+                  <option value="open">Открыт</option>
+                </select>
+              </label>
+              <label>
+                Доступ к вступлению
+                <select value={newVisibility} onChange={(e) => setNewVisibility(e.target.value as 'public' | 'private')}>
+                  <option value="public">👥 Открытый — все могут вступить</option>
+                  <option value="private">🔒 Закрытый — по заявке</option>
+                </select>
+              </label>
               <div className="row-gap"><button type="submit" className="primary-btn">Создать</button><button type="button" className="secondary-btn" onClick={() => setShowCreate(false)}>Отмена</button></div>
             </form>
           )}
 
           {tournaments.length === 0 && me?.authenticated && <div className="card"><p>Турниров пока нет.</p></div>}
 
-          {tournaments.map((t) => (
-            <div key={t.id} className="card tournament-card">
-              <div className="row-between">
-                <strong className="tournament-title">{t.title}</strong>
-                <span className={`badge status-${t.status}`}>{STATUS_LABELS[t.status]}</span>
-              </div>
-              <p className="hint">{GAME_LABELS[t.gameType]} · Старт: {formatDate(t.startAt)} · Участников: <strong>{t.participantsCount ?? t.participants.length}</strong></p>
-              {t.description && <p className="desc">{t.description}</p>}
-              {t.participantsInfo && t.participantsInfo.length > 0 && (
-                <div className="participants-row">
-                  {t.participantsInfo.slice(0, 5).map((p) => (
-                    <div key={p.id} className="participant-chip" title={p.username ? '@' + p.username : p.firstName}>
-                      <Avatar photoUrl={p.photoUrl} name={p.firstName} size={24} />
-                      <span className="pname">{p.firstName}</span>
-                    </div>
-                  ))}
-                  {t.participantsInfo.length > 5 && <span className="more-participants">+{t.participantsInfo.length - 5}</span>}
+          {tournaments.map((t) => {
+            const isPrivate = t.visibility === 'private'
+            const canDirectJoin = t.status === 'open' || t.status === 'scheduled'
+            return (
+              <div key={t.id} className="card tournament-card">
+                <div className="row-between">
+                  <strong className="tournament-title">{t.title}</strong>
+                  <div className="row-gap">
+                    {isPrivate && <span className="badge badge-lock">🔒</span>}
+                    <span className={`badge status-${t.status}`}>{STATUS_LABELS[t.status]}</span>
+                  </div>
                 </div>
-              )}
-              <div className="row-gap wrap" style={{ marginTop: 10 }}>
-                <button className="secondary-btn small-flex" onClick={() => setSelectedId(t.id)}>Открыть комнату</button>
-                {t.status === 'live' && (
-                  <button className="green-btn small-flex" onClick={() => setLobbyId(t.id)}>🏛 В лобби</button>
+                <p className="hint">{GAME_LABELS[t.gameType]} · Старт: {formatDate(t.startAt)} · Участников: <strong>{t.participantsCount ?? t.participants.length}</strong></p>
+                {t.description && <p className="desc">{t.description}</p>}
+                {isPrivate && (
+                  <p className="hint" style={{ marginTop: 4 }}>🔒 Вступление по заявке{typeof t.joinRequestsCount === 'number' && t.joinRequestsCount > 0 && t.canManage ? ` · заявок: ${t.joinRequestsCount}` : ''}</p>
                 )}
-                {me?.authenticated && me.role !== 'banned' && (t.status === 'open' || t.status === 'scheduled') && (
-                  t.joined ? <button className="warning-btn small-flex" onClick={() => handleLeave(t.id)}>Выйти</button>
-                  : <button className="green-btn small-flex" onClick={() => handleJoin(t.id)}>Вступить</button>
+                {t.participantsInfo && t.participantsInfo.length > 0 && (
+                  <div className="participants-row">
+                    {t.participantsInfo.slice(0, 5).map((p) => (
+                      <div key={p.id} className="participant-chip" title={p.username ? '@' + p.username : p.firstName}>
+                        <Avatar photoUrl={p.photoUrl} name={p.firstName} size={24} />
+                        <span className="pname">{p.firstName}</span>
+                      </div>
+                    ))}
+                    {t.participantsInfo.length > 5 && <span className="more-participants">+{t.participantsInfo.length - 5}</span>}
+                  </div>
                 )}
+                <div className="row-gap wrap" style={{ marginTop: 10 }}>
+                  <button className="secondary-btn small-flex" onClick={() => setSelectedId(t.id)}>Открыть комнату</button>
+                  {t.status === 'live' && (
+                    <button className="green-btn small-flex" onClick={() => setLobbyId(t.id)}>🏛 В лобби</button>
+                  )}
+                  {me?.authenticated && me.role !== 'banned' && canDirectJoin && (
+                    t.joined ? (
+                      <button className="warning-btn small-flex" onClick={() => handleLeave(t.id)}>Выйти</button>
+                    ) : isPrivate ? (
+                      t.myRequestStatus === 'pending' ? (
+                        <span className="pending-pill">Заявка отправлена</span>
+                      ) : (
+                        <button className="orange-btn small-flex" onClick={() => handleApply(t.id)}>Подать заявку</button>
+                      )
+                    ) : (
+                      <button className="green-btn small-flex" onClick={() => handleJoin(t.id)}>Вступить</button>
+                    )
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </>
       )}
 
@@ -713,6 +846,7 @@ function App() {
             <div className="row-gap wrap" style={{ marginBottom: 10 }}>
               <span className={`badge status-${selectedTournament.status}`}>{STATUS_LABELS[selectedTournament.status]}</span>
               <span className="badge badge-purple">{GAME_LABELS[selectedTournament.gameType]}</span>
+              {selectedTournament.visibility === 'private' && <span className="badge badge-lock">🔒 По заявке</span>}
             </div>
             <p className="hint">Старт: {formatDate(selectedTournament.startAt)}</p>
             {selectedTournament.description && <p className="desc">{selectedTournament.description}</p>}
@@ -733,9 +867,41 @@ function App() {
               ) : <p className="hint">Пока никто не вступил.</p>}
             </div>
 
+            {/* Заявки для владельца/админа */}
+            {selectedTournament.canManage && selectedTournament.joinRequestsInfo && selectedTournament.joinRequestsInfo.length > 0 && (
+              <div className="requests-box">
+                <p><strong>Заявки на вступление ({selectedTournament.joinRequestsInfo.length}):</strong></p>
+                <div className="participants-list">
+                  {selectedTournament.joinRequestsInfo.map((r) => (
+                    <div key={r.id} className="participant-row">
+                      <Avatar photoUrl={r.photoUrl} name={r.firstName} size={26} />
+                      <div style={{ flex: 1 }}>
+                        <p><strong>{r.firstName}</strong> {r.username && <span className="hint">@{r.username}</span>}</p>
+                        <p className="hint">{formatDate(r.createdAt)}</p>
+                      </div>
+                      <div className="row-gap">
+                        <button className="small-btn approve" onClick={() => handleApproveRequest(selectedTournament.id, r.id)}>✓</button>
+                        <button className="small-btn danger" onClick={() => handleRejectRequest(selectedTournament.id, r.id)}>✕</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {me?.authenticated && me.role !== 'banned' && (selectedTournament.status === 'open' || selectedTournament.status === 'scheduled') && (
               <div style={{ marginTop: 12 }}>
-                {selectedTournament.joined ? <button className="warning-btn" onClick={() => handleLeave(selectedTournament.id)}>Выйти из турнира</button> : <button className="green-btn" onClick={() => handleJoin(selectedTournament.id)}>Вступить в турнир</button>}
+                {selectedTournament.joined ? (
+                  <button className="warning-btn" onClick={() => handleLeave(selectedTournament.id)}>Выйти из турнира</button>
+                ) : selectedTournament.visibility === 'private' ? (
+                  selectedTournament.myRequestStatus === 'pending' ? (
+                    <div className="pending-pill big">Заявка отправлена. Ожидайте одобрения.</div>
+                  ) : (
+                    <button className="orange-btn" onClick={() => handleApply(selectedTournament.id)}>Подать заявку на вступление</button>
+                  )
+                ) : (
+                  <button className="green-btn" onClick={() => handleJoin(selectedTournament.id)}>Вступить в турнир</button>
+                )}
               </div>
             )}
 
@@ -899,7 +1065,7 @@ function App() {
         />
       )}
 
-      {/* КОЛЕСО (МОДАЛКА) */}
+      {/* КОЛЕСО */}
       {gameTournament && gameTournament.gameType === 'wheel' && (
         <div className="modal-backdrop" onClick={() => setGameId(null)}>
           <div className="modal-sheet game-sheet" onClick={(e) => e.stopPropagation()}>

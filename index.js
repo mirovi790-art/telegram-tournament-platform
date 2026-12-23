@@ -11,8 +11,8 @@ const OWNER_USERNAME = 'Dimo0nchik'
 const WEBAPP_URL = 'https://bot-1798009298-9261-bart0s.bothost.tech'
 const BOT_TOKEN = '9110688511:AAF7MPwR6joRu6732IrBuG8hPD0ZwEQ8fvQ'
 
-const TURN_TIME_MS = 60_000       // 60 секунд на ход
-const AUTO_NEXT_HAND_DELAY = 4000 // пауза перед следующей раздачей после вскрытия
+const TURN_TIME_MS = 60_000
+const AUTO_NEXT_HAND_DELAY = 4000
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.join(__dirname, 'dist')
@@ -323,7 +323,6 @@ function startPokerHand(t) {
   const participants = t.participants.filter((id) => db.users[id])
   if (participants.length < 2) throw new Error('Нужно минимум 2 участника')
 
-  // Инициализируем стеки при первой раздаче
   if (!t.pokerStacks) {
     t.pokerStacks = {}
     for (const id of participants) t.pokerStacks[id] = t.pokerConfig.startingStack
@@ -332,6 +331,7 @@ function startPokerHand(t) {
   const activeIds = participants.filter((id) => (t.pokerStacks[id] || 0) > 0)
   if (activeIds.length < 2) throw new Error('Нужно минимум 2 игрока с фишками')
 
+  const prevHandNumber = t.gameState?.handNumber || 0
   const deck = shuffle(createDeck())
   const players = {}
   for (const id of activeIds) {
@@ -375,7 +375,7 @@ function startPokerHand(t) {
     winners: [],
     showdownHands: null,
     finishedAt: null,
-    handNumber: (t.gameState?.handNumber || 0) + 1,
+    handNumber: prevHandNumber + 1,
   }
 }
 
@@ -525,11 +525,9 @@ function maybeAutoStartPoker(t) {
 setInterval(() => {
   let changed = false
   for (const t of db.tournaments) {
-    // Автостарт новой раздачи, если пора
     if (t.gameType === 'poker' && t.status === 'live') {
       if (maybeAutoStartPoker(t)) { changed = true; continue }
     }
-    // Автотаймаут хода
     if (!t.gameState || t.gameState.phase === 'finished') continue
     if (Date.now() - t.gameState.turnStartedAt > TURN_TIME_MS) {
       try {
@@ -669,7 +667,6 @@ const server = http.createServer(async (req, res) => {
         if (!allowed.includes(body.status)) return sendJson(res, 400, { error: 'Недопустимый статус' })
         t.status = body.status
         if (body.status === 'finished' && !t.endAt) t.endAt = new Date().toISOString()
-        // При переходе в live — сразу пытаемся стартовать покер
         if (body.status === 'live' && t.gameType === 'poker') {
           maybeAutoStartPoker(t)
         }
@@ -734,6 +731,61 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true })
       }
 
+      // ===== ЛОББИ ПОКЕРА =====
+      const lobbyMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/lobby$/)
+      if (lobbyMatch && req.method === 'GET') {
+        const id = decodeURIComponent(lobbyMatch[1])
+        const t = db.tournaments.find((x) => x.id === id)
+        if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (t.gameType !== 'poker') return sendJson(res, 400, { error: 'Лобби доступно только для покера' })
+
+        const gs = t.gameState
+        const stacks = {}
+        for (const pid of t.participants) {
+          if (gs && gs.players && gs.players[pid]) stacks[pid] = gs.players[pid].stack
+          else if (t.pokerStacks && typeof t.pokerStacks[pid] === 'number') stacks[pid] = t.pokerStacks[pid]
+          else stacks[pid] = t.pokerConfig.startingStack
+        }
+
+        const leaderboard = t.participants
+          .map((pid) => {
+            const u = userInfo(pid)
+            const stack = stacks[pid] ?? 0
+            const inHand = gs && gs.players && !!gs.players[pid]
+            const folded = inHand ? gs.players[pid].folded : false
+            let status = 'active'
+            if (stack <= 0) status = 'eliminated'
+            else if (folded) status = 'folded'
+            return { ...u, stack, status }
+          })
+          .sort((a, b) => b.stack - a.stack)
+
+        const seatedCount = gs && gs.players
+          ? Object.keys(gs.players).length
+          : t.participants.filter((pid) => (t.pokerStacks?.[pid] ?? t.pokerConfig.startingStack) > 0).length
+
+        const tables = [
+          {
+            id: 'table-1',
+            name: 'Стол №1',
+            status: t.status === 'live' ? (gs && gs.phase !== 'finished' ? 'hand_in_progress' : 'active') : 'waiting',
+            playersCount: seatedCount,
+            maxSeats: 8,
+            smallBlind: t.pokerConfig.smallBlind,
+            bigBlind: t.pokerConfig.bigBlind,
+          },
+        ]
+
+        return sendJson(res, 200, {
+          tournament: enrichTournament(t, user.id),
+          tables,
+          leaderboard,
+          pokerConfig: t.pokerConfig,
+          activeHand: gs ? { handNumber: gs.handNumber || 1, phase: gs.phase, pot: gs.pot, currentPlayerId: gs.currentPlayerId } : null,
+          remainingWithChips: t.participants.filter((pid) => (stacks[pid] ?? 0) > 0).length,
+        })
+      }
+
       // ===== ПОКЕР API =====
       const pokerStartMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/start$/)
       if (pokerStartMatch && req.method === 'POST') {
@@ -763,6 +815,11 @@ const server = http.createServer(async (req, res) => {
         const myPlayer = gs.players[myId]
         const isShowdown = gs.phase === 'finished'
 
+        const handNames = {}
+        if (gs.showdownHands) {
+          for (const pid of Object.keys(gs.showdownHands)) handNames[pid] = gs.showdownHands[pid].name
+        }
+
         const players = Object.keys(gs.players).map((pid) => {
           const p = gs.players[pid]
           const u = userInfo(Number(pid))
@@ -791,7 +848,10 @@ const server = http.createServer(async (req, res) => {
             currentPlayerId: gs.currentPlayerId,
             turnStartedAt: gs.turnStartedAt,
             turnLimitMs: TURN_TIME_MS,
+            smallBlind: t.pokerConfig.smallBlind,
+            bigBlind: t.pokerConfig.bigBlind,
             winners: gs.winners,
+            handNames,
             handNumber: gs.handNumber || 1,
             finishedAt: gs.finishedAt,
             myCards: myPlayer ? myPlayer.cards : [],

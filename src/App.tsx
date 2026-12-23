@@ -40,6 +40,36 @@ interface LobbyData {
   remainingWithChips: number
 }
 
+interface PokerPlayer extends ParticipantInfo {
+  stack: number
+  bet: number
+  folded: boolean
+  cards: string[] | null
+  isCurrent: boolean
+  isDealer: boolean
+  isSB: boolean
+  isBB: boolean
+}
+interface PokerState {
+  phase: string
+  communityCards: string[]
+  pot: number
+  currentBet: number
+  currentPlayerId: number | null
+  turnStartedAt: number
+  turnLimitMs: number
+  smallBlind: number
+  bigBlind: number
+  winners: number[]
+  handNames: Record<string, string>
+  handNumber: number
+  finishedAt: number | null
+  myCards: string[]
+  myTurn: boolean
+  myFolded: boolean
+  players: PokerPlayer[]
+}
+
 const STATUS_LABELS: Record<Tournament['status'], string> = {
   draft: 'Черновик (скрыт)', scheduled: 'Запланирован', open: 'Открыт', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён',
 }
@@ -75,32 +105,36 @@ function initials(name: string) {
 
 // ===== АВАТАР С КРУГОВЫМ ТАЙМЕРОМ =====
 function Avatar({
-  photoUrl, name, size = 26, timeLeftMs, totalMs,
-}: { photoUrl?: string; name: string; size?: number; timeLeftMs?: number; totalMs?: number }) {
+  photoUrl, name, size = 26, timeLeftMs, totalMs, active = false,
+}: { photoUrl?: string; name: string; size?: number; timeLeftMs?: number; totalMs?: number; active?: boolean }) {
   const showTimer = typeof timeLeftMs === 'number' && typeof totalMs === 'number' && totalMs > 0
-
-  const stroke = 3
+  const stroke = 4
   const r = size / 2
   const nr = r - stroke / 2
   const circ = 2 * Math.PI * nr
   const progress = showTimer ? Math.max(0, Math.min(1, timeLeftMs! / totalMs!)) : 1
   const offset = circ * (1 - progress)
 
-  let color = '#44B47E'
-  if (progress <= 0.25) color = '#D7263D'
-  else if (progress <= 0.5) color = '#F0924F'
+  let color = '#5BD69B'
+  if (progress <= 0.25) color = '#FF5A5A'
+  else if (progress <= 0.5) color = '#FFA94D'
 
   const inner = photoUrl
     ? <img src={photoUrl} alt={name} style={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', display: 'block' }} />
-    : <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.4 }}>{initials(name)}</span>
+    : <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.42 }}>{initials(name)}</span>
 
-  if (!showTimer) return inner
+  if (!showTimer) {
+    return <div style={{ borderRadius: '50%', flexShrink: 0 }}>{inner}</div>
+  }
 
   return (
-    <div style={{ position: 'relative', width: size + stroke * 2, height: size + stroke * 2, flexShrink: 0 }}>
+    <div
+      className={`avatar-timer-wrap ${active ? 'active' : ''}`}
+      style={{ position: 'relative', width: size + stroke * 2, height: size + stroke * 2, flexShrink: 0 }}
+    >
       <svg width={size + stroke * 2} height={size + stroke * 2}
         style={{ position: 'absolute', top: 0, left: 0, transform: 'rotate(-90deg)' }}>
-        <circle cx={r + stroke} cy={r + stroke} r={nr} fill="none" stroke="#CFE4D6" strokeWidth={stroke} />
+        <circle cx={r + stroke} cy={r + stroke} r={nr} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth={stroke} />
         <circle
           cx={r + stroke} cy={r + stroke} r={nr}
           fill="none" stroke={color} strokeWidth={stroke}
@@ -113,82 +147,223 @@ function Avatar({
 }
 
 // ===== КАРТА =====
-function CardView({ card, hidden = false, small = false }: { card?: string | null; hidden?: boolean; small?: boolean }) {
-  const w = small ? 34 : 52
-  const h = small ? 48 : 74
+function CardView({ card, hidden = false, small = false, board = false }: { card?: string | null; hidden?: boolean; small?: boolean; board?: boolean }) {
+  const w = board ? 40 : small ? 32 : 54
+  const h = board ? 58 : small ? 46 : 78
   if (hidden || !card) {
     return (
       <div style={{
         width: w, height: h, borderRadius: 8,
-        background: 'linear-gradient(135deg, #5B43B5, #7A5FE0)',
-        border: '2px solid #3D2A8A', display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: '#fff', fontWeight: 800, fontSize: small ? 12 : 16, boxShadow: '0 3px 0 #3D2A8A'
+        background: 'linear-gradient(135deg, #6B4FD1, #8B6FE8)',
+        border: '2px solid #4A34A0', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        color: '#fff', fontWeight: 800, fontSize: board ? 16 : small ? 12 : 18, boxShadow: '0 3px 0 #3D2A8A'
       }}>?</div>
     )
   }
   const rank = card[0]
   const suit = card[1]
   const suitSymbol = suit === 's' ? '♠' : suit === 'h' ? '♥' : suit === 'd' ? '♦' : '♣'
-  const color = suit === 'h' || suit === 'd' ? '#D7263D' : '#1F2A37'
+  const color = suit === 'h' || suit === 'd' ? '#D7263D' : '#22303A'
   return (
     <div style={{
-      width: w, height: h, borderRadius: 8, background: '#FFFDF8',
-      border: '2px solid #B8D9C6', display: 'flex', flexDirection: 'column',
+      width: w, height: h, borderRadius: 8, background: '#FFFDF6',
+      border: '2px solid #E6D7B8', display: 'flex', flexDirection: 'column',
       alignItems: 'center', justifyContent: 'center', color,
-      fontWeight: 800, fontSize: small ? 13 : 18, boxShadow: '0 3px 0 #B8D9C6'
+      fontWeight: 800, fontSize: board ? 16 : small ? 13 : 20, boxShadow: '0 3px 0 #D8C5A0'
     }}>
       <span>{rank}</span>
-      <span style={{ fontSize: small ? 13 : 20, lineHeight: 1 }}>{suitSymbol}</span>
+      <span style={{ fontSize: board ? 16 : small ? 13 : 22, lineHeight: 1 }}>{suitSymbol}</span>
     </div>
   )
 }
 
-interface PokerPlayer extends ParticipantInfo {
-  stack: number
-  bet: number
-  folded: boolean
-  cards: string[] | null
-  isCurrent: boolean
-  isDealer: boolean
-  isSB: boolean
-  isBB: boolean
-}
-
-interface PokerState {
-  phase: string
-  communityCards: string[]
-  pot: number
-  currentBet: number
-  currentPlayerId: number | null
-  turnStartedAt: number
-  turnLimitMs: number
-  smallBlind: number
-  bigBlind: number
-  winners: number[]
-  handNames: Record<string, string>
-  handNumber: number
-  finishedAt: number | null
-  myCards: string[]
-  myTurn: boolean
-  myFolded: boolean
-  players: PokerPlayer[]
-}
-
 // Расстановка соперников по дуге овала (вид от первого лица)
 function getOpponentSeat(total: number, index: number) {
-  if (total <= 0) return { left: '50%', top: '50%' }
-  if (total === 1) return { left: '50%', top: '4%' }
-  const startDeg = 165
-  const endDeg = 375
+  if (total <= 0) return { left: '50%', top: '12%' }
+  if (total === 1) return { left: '50%', top: '12%' }
+  if (total === 2) {
+    return index === 0 ? { left: '26%', top: '20%' } : { left: '74%', top: '20%' }
+  }
+  const startDeg = 150
+  const endDeg = 390
   const angleDeg = startDeg + (index * (endDeg - startDeg)) / (total - 1)
   const rad = (angleDeg * Math.PI) / 180
   const cx = 50
-  const cy = 45
-  const rx = 39
-  const ry = 41
+  const cy = 50
+  const rx = 40
+  const ry = 34
   const left = cx + rx * Math.cos(rad)
   const top = cy + ry * Math.sin(rad)
   return { left: `${left}%`, top: `${top}%` }
+}
+
+// ===== ПОЛНОЭКРАННЫЙ ПОКЕРНЫЙ СТОЛ =====
+function PokerFullscreen({
+  tournament, pokerState, myId, tick, onExit, onAction,
+}: {
+  tournament: Tournament
+  pokerState: PokerState | null
+  myId?: number
+  tick: number
+  onExit: () => void
+  onAction: (action: string) => void
+}) {
+  const players = pokerState?.players || []
+  const myPlayer = players.find((p) => p.id === myId) || null
+  const opponents = myPlayer ? players.filter((p) => p.id !== myId) : players
+  const myToCall = pokerState && myPlayer ? Math.max(0, pokerState.currentBet - myPlayer.bet) : 0
+  const isFinished = pokerState?.phase === 'finished'
+
+  return (
+    <div className="poker-fullscreen">
+      <div className="poker-topbar">
+        <button className="poker-exit-btn" onClick={onExit}>← В лобби</button>
+        <div className="title">{tournament.title}</div>
+        {pokerState && (
+          <div className="meta">#{pokerState.handNumber} · {pokerState.phase}</div>
+        )}
+      </div>
+
+      <div className="poker-table-area">
+        <div className="table-felt" />
+        <div className="table-board">
+          <div className="board-cards">
+            {Array.from({ length: 5 }).map((_, i) => {
+              const c = pokerState?.communityCards[i]
+              return (
+                <div key={`board-${i}-${c || 'hidden'}`} className="card-appear" style={{ animationDelay: `${i * 70}ms` }}>
+                  <CardView card={c} hidden={!c} board />
+                </div>
+              )
+            })}
+          </div>
+          <div className="board-info">
+            {pokerState ? (
+              <>
+                <div className="pot">Банк: {pokerState.pot} 🪙</div>
+                <div>Блайнды {pokerState.smallBlind}/{pokerState.bigBlind}</div>
+              </>
+            ) : (
+              <div>Ожидание раздачи...</div>
+            )}
+          </div>
+        </div>
+
+        {opponents.map((p, idx) => {
+          const pos = getOpponentSeat(opponents.length, idx)
+          const isCurrent = p.isCurrent && !isFinished
+          const timeLeft = isCurrent && pokerState
+            ? Math.max(0, pokerState.turnLimitMs - (tick - pokerState.turnStartedAt))
+            : undefined
+          return (
+            <div key={p.id} className={`opponent-seat ${p.folded ? 'is-folded' : ''}`} style={{ left: pos.left, top: pos.top }}>
+              <Avatar
+                photoUrl={p.photoUrl}
+                name={p.firstName}
+                size={44}
+                timeLeftMs={timeLeft}
+                totalMs={pokerState?.turnLimitMs}
+                active={isCurrent}
+              />
+              <div className="opponent-name">{p.firstName}</div>
+              <div className="opponent-stack">{p.stack} 🪙</div>
+              {p.bet > 0 && <div className="bet-bubble">{p.bet}</div>}
+              <div className="opponent-cards">
+                {p.cards
+                  ? p.cards.map((c, i) => (
+                      <div key={`opp-${p.id}-${i}-${c || 'hidden'}`} className="card-appear">
+                        <CardView card={c} small />
+                      </div>
+                    ))
+                  : (
+                    <>
+                      <div key={`opp-${p.id}-h0`} className="card-appear"><CardView hidden small /></div>
+                      <div key={`opp-${p.id}-h1`} className="card-appear"><CardView hidden small /></div>
+                    </>
+                  )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="my-zone">
+        <div className="my-zone-top">
+          {myPlayer ? (
+            <>
+              <Avatar
+                photoUrl={myPlayer.photoUrl}
+                name={myPlayer.firstName}
+                size={56}
+                timeLeftMs={pokerState?.myTurn ? Math.max(0, (pokerState?.turnLimitMs || 0) - (tick - (pokerState?.turnStartedAt || 0))) : undefined}
+                totalMs={pokerState?.turnLimitMs}
+                active={!!pokerState?.myTurn}
+              />
+              <div className="my-info">
+                <p><strong>{myPlayer.firstName}</strong> {pokerState?.myTurn && <span className="turn-label">● ваш ход</span>}</p>
+                <p className="hint">Стек: {myPlayer.stack} 🪙 {myPlayer.bet > 0 ? `· Ставка: ${myPlayer.bet}` : ''}</p>
+              </div>
+            </>
+          ) : (
+            <p className="hint">Вы наблюдаете за столом</p>
+          )}
+          {myPlayer && (
+            <div className="my-cards">
+              {pokerState?.myCards?.length && !pokerState?.myFolded
+                ? pokerState.myCards.map((c, i) => (
+                    <div key={`my-${i}-${c}`} className="card-appear">
+                      <CardView card={c} />
+                    </div>
+                  ))
+                : (
+                  <>
+                    <div key="my-h0" className="card-appear"><CardView hidden /></div>
+                    <div key="my-h1" className="card-appear"><CardView hidden /></div>
+                  </>
+                )}
+            </div>
+          )}
+        </div>
+
+        {isFinished && pokerState?.winners?.length ? (
+          <div className="winner-banner">
+            🏆 {pokerState.winners
+              .map((id) => {
+                const pl = players.find((x) => x.id === id)
+                const h = pokerState.handNames?.[String(id)]
+                return `${pl?.firstName || 'Игрок'}${h ? ` (${h})` : ''}`
+              })
+              .join(', ')}
+          </div>
+        ) : null}
+
+        {pokerState && !isFinished && myPlayer && (
+          pokerState.myFolded ? (
+            <div className="my-status">Вы сбросили карты. Ждём следующую раздачу...</div>
+          ) : pokerState.myTurn ? (
+            <div className="action-bar">
+              <button className="fold-btn" onClick={() => onAction('fold')}>Фолд</button>
+              {myToCall === 0 ? (
+                <button className="call-btn" onClick={() => onAction('check')}>Чек</button>
+              ) : (
+                <button className="call-btn" onClick={() => onAction('call')}>Колл {myToCall}</button>
+              )}
+              <button className="raise-btn" onClick={() => onAction('raise')}>Рейз +{pokerState.bigBlind}</button>
+            </div>
+          ) : (
+            <div className="my-status">Ожидание хода соперника...</div>
+          )
+        )}
+
+        {pokerState && isFinished && (
+          <div className="my-status">Следующая раздача начнётся автоматически...</div>
+        )}
+        {!pokerState && (
+          <div className="my-status">Ожидание старта раздачи...</div>
+        )}
+      </div>
+    </div>
+  )
 }
 
 function App() {
@@ -223,7 +398,7 @@ function App() {
   const [adminQuery, setAdminQuery] = useState('')
 
   useEffect(() => {
-    try { WebApp.setHeaderColor('#D8EADF'); WebApp.setBackgroundColor('#D8EADF') } catch {}
+    try { WebApp.setHeaderColor('#1B2E24'); WebApp.setBackgroundColor('#1B2E24') } catch {}
   }, [])
 
   const loadData = useCallback(async (silent = false) => {
@@ -256,7 +431,6 @@ function App() {
     return () => { es.close(); clearInterval(timer) }
   }, [loadData])
 
-  // Опрос лобби
   useEffect(() => {
     if (!lobbyId) { setLobbyData(null); return }
     let alive = true
@@ -271,7 +445,6 @@ function App() {
     return () => { alive = false; clearInterval(timer) }
   }, [lobbyId])
 
-  // Опрос состояния покера
   useEffect(() => {
     if (!gameId) { setPokerState(null); return }
     const t = tournaments.find((x) => x.id === gameId)
@@ -289,7 +462,6 @@ function App() {
     return () => { alive = false; clearInterval(timer) }
   }, [gameId, tournaments])
 
-  // Тикер для полоски таймера (100 мс)
   useEffect(() => {
     if (!pokerState || pokerState.phase === 'finished') return
     const id = setInterval(() => setTick(Date.now()), 100)
@@ -355,6 +527,11 @@ function App() {
     if (!gameId) return
     try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(gameId)}/poker/action`, { method: 'POST', body: JSON.stringify({ action }) }) } catch (e: any) { setError(e.message) }
   }
+  const handleExitTable = () => {
+    const tid = gameId
+    setGameId(null)
+    if (tid) setLobbyId(tid)
+  }
 
   useEffect(() => {
     if (tab === 'owner' && me?.isOwner) {
@@ -370,13 +547,7 @@ function App() {
   const displayName = me?.user?.firstName || WebApp.initDataUnsafe?.user?.first_name || 'гость'
   const myPhoto = me?.user?.photoUrl || WebApp.initDataUnsafe?.user?.photo_url || ''
   const roleLabel = me?.role === 'owner' ? 'Владелец платформы' : me?.role === 'admin' ? 'Администратор' : me?.role === 'banned' ? 'Доступ ограничен' : me?.authenticated ? 'Участник' : 'Гость (открыто вне Telegram)'
-
-  // Данные для стола покера
   const myId = me?.user?.id
-  const pokerPlayers = pokerState?.players || []
-  const myPlayer = pokerPlayers.find((p) => p.id === myId) || null
-  const opponents = myPlayer ? pokerPlayers.filter((p) => p.id !== myId) : pokerPlayers
-  const myToCall = pokerState && myPlayer ? Math.max(0, pokerState.currentBet - myPlayer.bet) : 0
 
   return (
     <div className="app">
@@ -615,7 +786,7 @@ function App() {
         </div>
       )}
 
-      {/* ЛОББИ ТУРНИРА (ПОКЕР) */}
+      {/* ЛОББИ ТУРНИРА */}
       {lobbyId && (
         <div className="modal-backdrop" onClick={() => setLobbyId(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
@@ -661,7 +832,7 @@ function App() {
                             🎮 Сесть за стол
                           </button>
                         ) : (
-                          <p className="hint">Вы не участвуете в этом турнире. Можно наблюдать после вступления.</p>
+                          <p className="hint">Вы не участвуете в этом турнире.</p>
                         )}
                       </div>
                     </div>
@@ -716,150 +887,28 @@ function App() {
         </div>
       )}
 
-      {/* ИГРОВОЙ СТОЛ ПОКЕРА / КОЛЕСО */}
-      {gameTournament && (
+      {/* ПОЛНОЭКРАННЫЙ ПОКЕРНЫЙ СТОЛ */}
+      {gameTournament && gameTournament.gameType === 'poker' && (
+        <PokerFullscreen
+          tournament={gameTournament}
+          pokerState={pokerState}
+          myId={myId}
+          tick={tick}
+          onExit={handleExitTable}
+          onAction={handlePokerAction}
+        />
+      )}
+
+      {/* КОЛЕСО (МОДАЛКА) */}
+      {gameTournament && gameTournament.gameType === 'wheel' && (
         <div className="modal-backdrop" onClick={() => setGameId(null)}>
-          <div className="modal-sheet poker-modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="row-between">
-              <h2>{gameTournament.title}</h2>
-              <button className="close-btn" onClick={() => setGameId(null)}>×</button>
+          <div className="modal-sheet game-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between"><h2>{gameTournament.title}</h2><button className="close-btn" onClick={() => setGameId(null)}>×</button></div>
+            <p className="hint">Стол · {GAME_LABELS[gameTournament.gameType]}</p>
+            <div className="game-stage">
+              <div className="wheel"><div className="wheel-center">🎯</div></div>
+              <p className="hint" style={{ textAlign: 'center', marginTop: 10 }}>Игровой экран колеса в разработке.</p>
             </div>
-
-            {gameTournament.gameType === 'poker' ? (
-              pokerState ? (
-                <div className="poker-stage">
-                  {/* Верхняя зона: овал стола + соперники */}
-                  <div className="poker-oval-area">
-                    <div className="poker-oval">
-                      <div className="poker-board">
-                        <div className="board-cards">
-                          {Array.from({ length: 5 }).map((_, i) => (
-                            <CardView key={i} card={pokerState.communityCards[i]} hidden={!pokerState.communityCards[i]} small />
-                          ))}
-                        </div>
-                        <div className="board-pot">
-                          <span>Банк: <strong>{pokerState.pot}</strong></span>
-                          <span className="hint"> · Раздача #{pokerState.handNumber} · {pokerState.phase}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Соперники по дуге */}
-                    {opponents.map((p, idx) => {
-                      const pos = getOpponentSeat(opponents.length, idx)
-                      const isCurrent = p.isCurrent && pokerState.phase !== 'finished'
-                      const timeLeft = isCurrent ? Math.max(0, pokerState.turnLimitMs - (tick - pokerState.turnStartedAt)) : undefined
-                      return (
-                        <div
-                          key={p.id}
-                          className={`opponent-seat ${isCurrent ? 'is-current' : ''} ${p.folded ? 'is-folded' : ''}`}
-                          style={{ left: pos.left, top: pos.top }}
-                        >
-                          <div className="opponent-avatar-wrap">
-                            <Avatar photoUrl={p.photoUrl} name={p.firstName} size={38} timeLeftMs={timeLeft} totalMs={pokerState.turnLimitMs} />
-                            {p.isDealer && <span className="pos-badge dealer">D</span>}
-                            {p.isSB && <span className="pos-badge sb">SB</span>}
-                            {p.isBB && <span className="pos-badge bb">BB</span>}
-                          </div>
-                          <div className="opponent-name">{p.firstName}</div>
-                          <div className="opponent-stack">{p.stack} 🪙</div>
-                          {p.bet > 0 && <div className="bet-bubble">Ставка: {p.bet}</div>}
-                          <div className="opponent-cards">
-                            {p.cards ? p.cards.map((c, i) => <CardView key={i} card={c} small />) : <CardView hidden small />}
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-
-                  {/* Зелёная зона: твой аватар, карты, кнопки */}
-                  <div className="my-zone">
-                    <div className="my-zone-top">
-                      {myPlayer ? (
-                        <>
-                          <Avatar
-                            photoUrl={myPlayer.photoUrl}
-                            name={myPlayer.firstName}
-                            size={44}
-                            timeLeftMs={pokerState.myTurn ? Math.max(0, pokerState.turnLimitMs - (tick - pokerState.turnStartedAt)) : undefined}
-                            totalMs={pokerState.turnLimitMs}
-                          />
-                          <div className="my-info">
-                            <p><strong>{myPlayer.firstName}</strong> {pokerState.myTurn && <span className="turn-label">● ваш ход</span>}</p>
-                            <p className="hint">Стек: {myPlayer.stack} 🪙 {myPlayer.bet > 0 ? `· Ставка: ${myPlayer.bet}` : ''}</p>
-                          </div>
-                        </>
-                      ) : (
-                        <p className="hint">Вы наблюдаете за столом</p>
-                      )}
-
-                      {myPlayer && (
-                        <div className="my-cards">
-                          {pokerState.myCards.length > 0 && !pokerState.myFolded ? (
-                            pokerState.myCards.map((c, i) => <CardView key={i} card={c} />)
-                          ) : (
-                            <>
-                              <CardView hidden />
-                              <CardView hidden />
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Победитель / статус */}
-                    {pokerState.phase === 'finished' && pokerState.winners.length > 0 && (
-                      <div className="winner-banner">
-                        🏆 Победитель:{' '}
-                        {pokerState.winners
-                          .map((id) => {
-                            const pl = pokerPlayers.find((x) => x.id === id)
-                            const hname = pokerState.handNames?.[String(id)]
-                            return `${pl?.firstName || 'Игрок'}${hname ? ` (${hname})` : ''}`
-                          })
-                          .join(', ')}
-                      </div>
-                    )}
-
-                    {pokerState.phase !== 'finished' && myPlayer && (
-                      <>
-                        {pokerState.myFolded ? (
-                          <div className="my-status">Вы сбросили карты. Ожидание следующей раздачи...</div>
-                        ) : pokerState.myTurn ? (
-                          <div className="action-bar">
-                            <button className="secondary-btn" onClick={() => handlePokerAction('fold')}>Фолд</button>
-                            {myToCall === 0 ? (
-                              <button className="green-btn" onClick={() => handlePokerAction('check')}>Чек</button>
-                            ) : (
-                              <button className="green-btn" onClick={() => handlePokerAction('call')}>Колл {myToCall}</button>
-                            )}
-                            <button className="orange-btn" onClick={() => handlePokerAction('raise')}>Рейз +{pokerState.bigBlind}</button>
-                          </div>
-                        ) : (
-                          <div className="my-status">Ожидание хода соперника...</div>
-                        )}
-                      </>
-                    )}
-
-                    {pokerState.phase === 'finished' && (
-                      <div className="my-status">Следующая раздача начнётся автоматически...</div>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className="game-stage">
-                  <p className="hint" style={{ textAlign: 'center' }}>
-                    Ожидание старта раздачи. Она начнётся автоматически, как только турнир в статусе «Идёт» и в нём минимум 2 игрока с фишками.
-                  </p>
-                </div>
-              )
-            ) : (
-              <div className="game-stage">
-                <div className="wheel"><div className="wheel-center">🎯</div></div>
-                <p className="hint" style={{ textAlign: 'center', marginTop: 10 }}>Игровой экран колеса в разработке.</p>
-              </div>
-            )}
-
             <button className="secondary-btn" style={{ marginTop: 10 }} onClick={() => setGameId(null)}>Покинуть стол</button>
           </div>
         </div>

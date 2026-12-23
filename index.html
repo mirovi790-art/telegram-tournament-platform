@@ -39,7 +39,7 @@
           var(--bg);
         color: var(--text);
         min-height: 100vh;
-        padding: 16px 14px 100px;
+        padding: 16px 14px 120px;
       }
       strong { font-weight: 700; }
       .app { max-width: 600px; margin: 0 auto; }
@@ -146,7 +146,7 @@
       .requests-box { margin-top: 12px; padding: 10px; border-radius: 14px; background: #F7E5C4; border: 3px dashed #C99442; }
 
       .owner-tabs { display: flex; gap: 6px; margin: 10px 0; flex-wrap: wrap; }
-      .owner-tabs button { flex: 1; min-width: 80px; background: #C2DDD0; color: #0F4A32; border: 3px solid var(--border-soft); padding: 8px 8px; font-size: 12px; border-radius: 14px; box-shadow: 0 3px 0 var(--border-soft); font-weight: 800; }
+      .owner-tabs button { flex: 1; min-width: 70px; background: #C2DDD0; color: #0F4A32; border: 3px solid var(--border-soft); padding: 8px 4px; font-size: 12px; border-radius: 14px; box-shadow: 0 3px 0 var(--border-soft); font-weight: 800; }
       .owner-tabs button.active { background: linear-gradient(180deg, var(--green) 0%, var(--green-deep) 100%); color: var(--green-text); box-shadow: 0 3px 0 var(--green-shadow); border-color: var(--green-shadow); }
 
       .user-row .row-between { margin-bottom: 0; }
@@ -272,7 +272,7 @@
       .opponent-seat.is-folded .opponent-stack { opacity: 0.45; }
       .opponent-stack.allin-text { color: #FFB347; text-shadow: 0 0 8px rgba(255, 180, 70, 0.7), 0 1px 2px rgba(0,0,0,0.7); }
 
-      /* ===== БЕЙДЖИ ДЕЙСТВИЙ — КРУПНЕЕ И ЗАМЕТНЕЕ ===== */
+      /* ===== БЕЙДЖИ ДЕЙСТВИЙ ===== */
       .action-badge {
         display: inline-flex; align-items: center; gap: 4px; padding: 6px 14px; border-radius: 999px;
         font-size: 13px; font-weight: 900; white-space: nowrap; letter-spacing: 0.3px;
@@ -396,10 +396,29 @@
       .bottom-nav {
         position: fixed; left: 0; right: 0; bottom: 0; display: flex;
         background: rgba(207, 226, 215, 0.97); backdrop-filter: blur(10px);
-        border-top: 3px solid var(--border); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); z-index: 40;
+        border-top: 3px solid var(--border); 
+        padding: 10px 8px calc(10px + env(safe-area-inset-bottom)); 
+        z-index: 40;
       }
-      .bottom-nav button { flex: 1; background: transparent; color: #1F4634; font-size: 11px; padding: 10px 2px; border-radius: 14px; box-shadow: none; opacity: 0.85; font-weight: 800; }
-      .bottom-nav button.active { opacity: 1; color: var(--green-text); background: linear-gradient(180deg, #B7E8CE, #8FD6AC); box-shadow: 0 3px 0 #5FBA8A; }
+      .bottom-nav button { 
+        flex: 1; 
+        background: transparent; 
+        color: #1F4634; 
+        font-size: 14px;
+        padding: 14px 4px;
+        border-radius: 14px; 
+        box-shadow: none; 
+        opacity: 0.9; 
+        font-weight: 900;
+        letter-spacing: 0.2px;
+        line-height: 1.1;
+      }
+      .bottom-nav button.active { 
+        opacity: 1; 
+        color: var(--green-text); 
+        background: linear-gradient(180deg, #B7E8CE, #8FD6AC); 
+        box-shadow: 0 3px 0 #5FBA8A; 
+      }
 
       .toast {
         position: fixed; top: 14px; left: 50%; transform: translateX(-50%);

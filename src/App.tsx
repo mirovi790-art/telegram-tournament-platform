@@ -51,14 +51,46 @@ function initials(name: string) {
   return (parts[0][0] + parts[1][0]).toUpperCase()
 }
 
-function Avatar({ photoUrl, name, size = 26 }: { photoUrl?: string; name: string; size?: number }) {
-  if (photoUrl) {
-    return <img src={photoUrl} alt={name} style={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
-  }
-  return <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.4 }}>{initials(name)}</span>
+// ===== АВАТАР С КРУГОВЫМ ТАЙМЕРОМ =====
+function Avatar({
+  photoUrl, name, size = 26, timeLeftMs, totalMs,
+}: { photoUrl?: string; name: string; size?: number; timeLeftMs?: number; totalMs?: number }) {
+  const showTimer = typeof timeLeftMs === 'number' && typeof totalMs === 'number' && totalMs > 0
+
+  const stroke = 3
+  const r = size / 2
+  const nr = r - stroke / 2
+  const circ = 2 * Math.PI * nr
+  const progress = showTimer ? Math.max(0, Math.min(1, timeLeftMs! / totalMs!)) : 1
+  const offset = circ * (1 - progress)
+
+  let color = '#44B47E'
+  if (progress <= 0.25) color = '#D7263D'
+  else if (progress <= 0.5) color = '#F0924F'
+
+  const inner = photoUrl
+    ? <img src={photoUrl} alt={name} style={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', display: 'block' }} />
+    : <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.4 }}>{initials(name)}</span>
+
+  if (!showTimer) return inner
+
+  return (
+    <div style={{ position: 'relative', width: size + stroke * 2, height: size + stroke * 2, flexShrink: 0 }}>
+      <svg width={size + stroke * 2} height={size + stroke * 2}
+        style={{ position: 'absolute', top: 0, left: 0, transform: 'rotate(-90deg)' }}>
+        <circle cx={r + stroke} cy={r + stroke} r={nr} fill="none" stroke="#CFE4D6" strokeWidth={stroke} />
+        <circle
+          cx={r + stroke} cy={r + stroke} r={nr}
+          fill="none" stroke={color} strokeWidth={stroke}
+          strokeDasharray={circ} strokeDashoffset={offset} strokeLinecap="round"
+        />
+      </svg>
+      <div style={{ position: 'absolute', top: stroke, left: stroke }}>{inner}</div>
+    </div>
+  )
 }
 
-// ===== ПОКЕР: КАРТА =====
+// ===== КАРТА =====
 function CardView({ card, hidden = false, small = false }: { card?: string | null; hidden?: boolean; small?: boolean }) {
   const w = small ? 38 : 46
   const h = small ? 54 : 64
@@ -96,11 +128,17 @@ interface PokerState {
   currentBet: number
   currentPlayerId: number | null
   turnStartedAt: number
+  turnLimitMs: number
   winners: number[]
+  handNumber: number
+  finishedAt: number | null
   myCards: string[]
   myTurn: boolean
   myFolded: boolean
-  players: Array<ParticipantInfo & { stack: number; bet: number; folded: boolean; cards: string[] | null; isCurrent: boolean }>
+  players: Array<ParticipantInfo & {
+    stack: number; bet: number; folded: boolean; cards: string[] | null; isCurrent: boolean;
+    isDealer: boolean; isSB: boolean; isBB: boolean;
+  }>
 }
 
 function App() {
@@ -115,6 +153,7 @@ function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [gameId, setGameId] = useState<string | null>(null)
   const [pokerState, setPokerState] = useState<PokerState | null>(null)
+  const [tick, setTick] = useState(Date.now())
 
   const [showCreate, setShowCreate] = useState(false)
   const [newTitle, setNewTitle] = useState('')
@@ -165,7 +204,7 @@ function App() {
     return () => { es.close(); clearInterval(timer) }
   }, [loadData])
 
-  // Опрос состояния покера, когда открыт игровой экран покера
+  // Опрос состояния покера
   useEffect(() => {
     if (!gameId) { setPokerState(null); return }
     const t = tournaments.find((x) => x.id === gameId)
@@ -179,9 +218,16 @@ function App() {
       } catch {}
     }
     poll()
-    const timer = setInterval(poll, 1500)
+    const timer = setInterval(poll, 1000)
     return () => { alive = false; clearInterval(timer) }
   }, [gameId, tournaments])
+
+  // Тикер для полоски таймера (100 мс)
+  useEffect(() => {
+    if (!pokerState || pokerState.phase === 'finished') return
+    const id = setInterval(() => setTick(Date.now()), 100)
+    return () => clearInterval(id)
+  }, [pokerState])
 
   const showTempNotice = (text: string) => { setNotice(text); setTimeout(() => setNotice(null), 2500) }
 
@@ -238,10 +284,6 @@ function App() {
   const handleDeleteAnnouncement = async (id: string) => {
     try { setError(null); await apiFetch(`/api/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' }); showTempNotice('Удалено'); await loadData(true) } catch (e: any) { setError(e.message) }
   }
-
-  const handlePokerStart = async (id: string) => {
-    try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/poker/start`, { method: 'POST' }); showTempNotice('Раздача начата'); setGameId(id) } catch (e: any) { setError(e.message) }
-  }
   const handlePokerAction = async (action: string) => {
     if (!gameId) return
     try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(gameId)}/poker/action`, { method: 'POST', body: JSON.stringify({ action }) }) } catch (e: any) { setError(e.message) }
@@ -270,10 +312,7 @@ function App() {
       {/* ГЛАВНАЯ */}
       {tab === 'home' && (
         <>
-          <div className="hero-card">
-            <h1>Привет, {displayName}! 👋</h1>
-            <p className="role-pill">{roleLabel}</p>
-          </div>
+          <div className="hero-card"><h1>Привет, {displayName}! 👋</h1><p className="role-pill">{roleLabel}</p></div>
           {announcements.length > 0 && (
             <div className="card ann-card">
               <p className="ann-title">📣 Объявления</p>
@@ -454,20 +493,10 @@ function App() {
 
             {selectedTournament.status === 'live' && (
               <div style={{ marginTop: 12 }}>
-                {selectedTournament.gameType === 'poker' ? (
-                  <>
-                    {selectedTournament.canManage && (
-                      <button className="orange-btn" onClick={() => handlePokerStart(selectedTournament.id)}>🃏 Начать раздачу</button>
-                    )}
-                    {(selectedTournament.joined || selectedTournament.canManage) && (
-                      <button className="green-btn" style={{ marginTop: 8 }} onClick={() => setGameId(selectedTournament.id)}>🎮 Войти за стол</button>
-                    )}
-                  </>
-                ) : (
-                  selectedTournament.joined || selectedTournament.canManage ? (
-                    <button className="green-btn" onClick={() => setGameId(selectedTournament.id)}>🎮 Войти за стол</button>
-                  ) : <p className="hint">Турнир идёт, вы не участвуете.</p>
-                )}
+                {(selectedTournament.joined || selectedTournament.canManage) ? (
+                  <button className="green-btn" onClick={() => setGameId(selectedTournament.id)}>🎮 Войти за стол</button>
+                ) : <p className="hint">Турнир идёт, вы не участвуете.</p>}
+                {selectedTournament.gameType === 'poker' && <p className="hint" style={{ marginTop: 6, textAlign: 'center' }}>Раздачи запускаются автоматически.</p>}
               </div>
             )}
 
@@ -524,27 +553,49 @@ function App() {
                       pokerState.communityCards.map((c, i) => <CardView key={i} card={c} />)}
                   </div>
                   <p style={{ textAlign: 'center', marginTop: 8 }}><strong>Банк: {pokerState.pot}</strong></p>
-                  <p className="hint" style={{ textAlign: 'center' }}>Фаза: {pokerState.phase}</p>
+                  <p className="hint" style={{ textAlign: 'center' }}>Раздача #{pokerState.handNumber} · Фаза: {pokerState.phase}</p>
 
-                  {pokerState.winners.length > 0 && (
+                  {pokerState.phase === 'finished' && pokerState.winners.length > 0 && (
                     <div className="rules-box" style={{ textAlign: 'center' }}>
                       🏆 Победитель: {pokerState.winners.map((id) => pokerState.players.find((p) => p.id === id)?.firstName).join(', ')}
                     </div>
                   )}
+                  {pokerState.phase === 'finished' && (
+                    <p className="hint" style={{ textAlign: 'center', marginTop: 6 }}>Следующая раздача начнётся автоматически...</p>
+                  )}
 
                   <div className="participants-list" style={{ marginTop: 10 }}>
-                    {pokerState.players.map((p) => (
-                      <div key={p.id} className="participant-row" style={{ opacity: p.folded ? 0.45 : 1, outline: p.isCurrent ? '2px solid #F7AE75' : 'none' }}>
-                        <Avatar photoUrl={p.photoUrl} name={p.firstName} size={28} />
-                        <div style={{ flex: 1 }}>
-                          <p><strong>{p.firstName}</strong> {p.isCurrent && '🎯'}</p>
-                          <p className="hint">Стек: {p.stack} · Ставка: {p.bet} {p.folded ? '· Сбросил' : ''}</p>
+                    {pokerState.players.map((p) => {
+                      const isCurrent = p.isCurrent && pokerState.phase !== 'finished'
+                      const timeLeft = isCurrent && pokerState.turnStartedAt
+                        ? Math.max(0, pokerState.turnLimitMs - (tick - pokerState.turnStartedAt))
+                        : undefined
+                      const secLeft = timeLeft !== undefined ? Math.ceil(timeLeft / 1000) : undefined
+                      return (
+                        <div key={p.id} className="participant-row" style={{ opacity: p.folded ? 0.45 : 1 }}>
+                          <Avatar
+                            photoUrl={p.photoUrl}
+                            name={p.firstName}
+                            size={28}
+                            timeLeftMs={timeLeft}
+                            totalMs={pokerState.turnLimitMs}
+                          />
+                          <div style={{ flex: 1 }}>
+                            <p>
+                              <strong>{p.firstName}</strong>
+                              {isCurrent && <span style={{ marginLeft: 6, color: '#D97706', fontWeight: 700 }}>● ход{secLeft !== undefined ? ` · ${secLeft}с` : ''}</span>}
+                              {p.isDealer && <span style={{ marginLeft: 6, fontSize: 11, padding: '1px 6px', borderRadius: 999, background: '#DCEBFF', color: '#2563EB', fontWeight: 700 }}>D</span>}
+                              {p.isSB && <span style={{ marginLeft: 4, fontSize: 11, padding: '1px 6px', borderRadius: 999, background: '#DFF6E7', color: '#0E7A4A', fontWeight: 700 }}>SB</span>}
+                              {p.isBB && <span style={{ marginLeft: 4, fontSize: 11, padding: '1px 6px', borderRadius: 999, background: '#FFE6CC', color: '#9A4A0F', fontWeight: 700 }}>BB</span>}
+                            </p>
+                            <p className="hint">Стек: {p.stack} · Ставка: {p.bet} {p.folded ? '· Сбросил' : ''}</p>
+                          </div>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            {p.cards ? p.cards.map((c, i) => <CardView key={i} card={c} small />) : <CardView hidden small />}
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 4 }}>
-                          {p.cards ? p.cards.map((c, i) => <CardView key={i} card={c} small />) : <CardView hidden small />}
-                        </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
 
                   {pokerState.phase !== 'finished' && (
@@ -571,7 +622,7 @@ function App() {
                 </>
               ) : (
                 <div className="game-stage">
-                  <p className="hint" style={{ textAlign: 'center' }}>Раздача ещё не начата. Владелец/админ должен нажать «Начать раздачу» в комнате турнира.</p>
+                  <p className="hint" style={{ textAlign: 'center' }}>Ожидание старта раздачи. Она начнётся автоматически, как только турнир в статусе «Идёт» и в нём минимум 2 игрока.</p>
                 </div>
               )
             ) : (

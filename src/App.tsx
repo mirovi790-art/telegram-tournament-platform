@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import WebApp from '@twa-dev/sdk'
 
 type Role = 'owner' | 'admin' | 'participant' | 'banned' | 'guest'
@@ -18,13 +18,14 @@ interface Tournament {
   myRequestStatus?: string | null
   startAt: string; endAt: string | null; createdBy: number; admins: number[]; participants: number[]; createdAt: string
   participantsCount?: number; participantsInfo?: ParticipantInfo[]; adminsInfo?: ParticipantInfo[]
+  seatedCount?: number; seatedInfo?: ParticipantInfo[]; mySeated?: boolean
   joined?: boolean; canManage?: boolean; isCreator?: boolean
 }
 interface Announcement { id: string; text: string; createdAt: string }
 interface OwnerUser { id: number; firstName: string; lastName: string; username: string; photoUrl?: string; banned: boolean; muted?: boolean; isOwner: boolean; isGlobalAdmin?: boolean }
 interface AuditEntry { id: string; actorId: number; action: string; details: Record<string, any>; createdAt: string }
 
-interface LobbyLeaderboardEntry extends ParticipantInfo { stack: number; status: 'active' | 'folded' | 'eliminated' }
+interface LobbyLeaderboardEntry extends ParticipantInfo { stack: number; status: 'active' | 'folded' | 'eliminated'; seated?: boolean }
 interface LobbyTable { id: string; name: string; status: string; playersCount: number; maxSeats: number; smallBlind: number; bigBlind: number }
 interface LobbyData {
   tournament: Tournament; tables: LobbyTable[]; leaderboard: LobbyLeaderboardEntry[]
@@ -32,6 +33,9 @@ interface LobbyData {
   activeHand: { handNumber: number; phase: string; pot: number; currentPlayerId: number | null } | null
   remainingWithChips: number
   finalResults: FinalResultInfo[] | null
+  seatedCount: number
+  seatedInfo: ParticipantInfo[]
+  mySeated: boolean
 }
 
 interface LastAction { type: 'check' | 'call' | 'raise' | 'fold'; amount?: number; allIn?: boolean }
@@ -47,9 +51,15 @@ interface PokerState {
   smallBlind: number; bigBlind: number; winners: number[]; winAmounts: Record<string, number>
   handNames: Record<string, string>; handNumber: number; finishedAt: number | null
   myCards: string[]; myTurn: boolean; myFolded: boolean; myAllIn?: boolean; players: PokerPlayer[]
+  revealDeadline?: number | null
+  revealApplied?: boolean
+  myRevealVote?: boolean
+  revealedPlayers?: number[]
 }
-
-const APP_VERSION = 'v7'
+interface ChatMessage {
+  id: string; userId: number; text: string; createdAt: string
+  firstName?: string; username?: string; photoUrl?: string
+}
 
 const STATUS_LABELS: Record<Tournament['status'], string> = {
   draft: 'Черновик', scheduled: 'Запланирован', open: 'Открыт', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён',
@@ -60,10 +70,11 @@ const ACTION_LABELS: Record<string, string> = {
   'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.admin.add': 'Назначен админ',
   'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан',
   'user.mute': 'Мут', 'user.unmute': 'Размут',
-  'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера',
+  'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено',
   'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена',
   'tournament.kick': 'Кик из турнира', 'tournament.auto_finish': 'Турнир завершён',
   'tournament.auto_start': 'Турнир авто-запущен', 'globalAdmin.add': 'Назначен глобальный админ', 'globalAdmin.remove': 'Снят глобальный админ',
+  'poker.start': 'Старт покера',
 }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -170,9 +181,9 @@ function Avatar({
     ? <img src={photoUrl} alt={name} style={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', display: 'block' }} />
     : <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.42 }}>{initials(name)}</span>
 
-  const wrapperStyle: React.CSSProperties = {
+  const wrapperStyle: CSSProperties = {
     borderRadius: '50%', flexShrink: 0,
-    transition: 'filter 0.35s ease, opacity 0.35s ease, transform 0.35s ease',
+    transition: 'filter 0.25s ease, opacity 0.25s ease, transform 0.25s cubic-bezier(.22,1,.36,1)',
     ...(dimmed ? { filter: 'grayscale(0.85) brightness(0.65)', opacity: 0.5, transform: 'scale(0.92)' } : {}),
     ...(onClick ? { cursor: 'pointer' } : {}),
   }
@@ -195,7 +206,7 @@ function Avatar({
       style={{ ...wrapperStyle, position: 'relative', width: totalSize, height: totalSize }}
       onClick={onClick}
     >
-      <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: ringBackground, boxShadow: ringShadow, transition: 'box-shadow 0.3s ease' }} />
+      <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: ringBackground, boxShadow: ringShadow, transition: 'box-shadow 0.25s ease' }} />
       <div style={{ position: 'absolute', inset: ringThickness, borderRadius: '50%', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         {inner}
       </div>
@@ -226,14 +237,14 @@ function CardFlip({
 function ActionBadge({ action }: { action: LastAction | null | undefined }) {
   if (!action) return null
   if (action.type === 'fold') {
-    return <div className="action-badge" style={{ background: 'linear-gradient(180deg, #B0B0B0, #7A7A7A)', color: '#fff', border: '3px solid #4A4A4A' }}>ФОЛД</div>
+    return <div className="action-badge" style={{ background: 'linear-gradient(180deg, #B0B0B0, #7A7A7A)', color: '#fff', border: '2px solid #4A4A4A' }}>ФОЛД</div>
   }
   if (action.allIn) {
     return <div className="action-badge is-allin">ALL IN</div>
   }
   if (action.type === 'check') return <div className="action-badge is-check">ЧЕК</div>
   if (action.type === 'call') return <div className="action-badge is-call">КОЛЛ {action.amount}</div>
-  if (action.type === 'raise') return <div className="action-badge is-raise">РЕЙЗ {action.amount}</div>
+  if (action.type === 'raise') return <div className="action-badge is-raise">+{action.amount}</div>
   return null
 }
 
@@ -248,18 +259,86 @@ function getOpponentSeat(total: number, index: number) {
   return { left: `${cx + rx * Math.cos(rad)}%`, top: `${cy + ry * Math.sin(rad)}%` }
 }
 
+// ===== ЧАТ =====
+function ChatModal({ tournamentId, myId, onClose }: { tournamentId: string; myId?: number; onClose: () => void }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      const data = await apiFetch<{ messages: ChatMessage[] }>(`/api/tournaments/${encodeURIComponent(tournamentId)}/chat`)
+      setMessages(data.messages || [])
+    } catch {}
+  }, [tournamentId])
+
+  useEffect(() => {
+    load()
+    const timer = setInterval(load, 1500)
+    return () => clearInterval(timer)
+  }, [load])
+
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
+  }, [messages.length])
+
+  const send = async (e: FormEvent) => {
+    e.preventDefault()
+    const t = text.trim()
+    if (!t || sending) return
+    setSending(true); setErr(null)
+    try {
+      await apiFetch(`/api/tournaments/${encodeURIComponent(tournamentId)}/chat`, { method: 'POST', body: JSON.stringify({ text: t }) })
+      setText('')
+      await load()
+    } catch (e: any) { setErr(e.message) } finally { setSending(false) }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-sheet chat-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="row-between">
+          <h2>Чат стола</h2>
+          <button className="close-btn" onClick={onClose}>×</button>
+        </div>
+        <div className="chat-list" ref={listRef}>
+          {messages.length === 0 && <p className="hint">Пока сообщений нет. Напиши первым!</p>}
+          {messages.map((m) => (
+            <div key={m.id} className={`chat-msg ${m.userId === myId ? 'mine' : ''}`}>
+              <Avatar photoUrl={m.photoUrl} name={m.firstName || 'Игрок'} size={26} />
+              <div className="chat-bubble">
+                <div className="chat-author">{m.firstName}{m.username ? ` @${m.username}` : ''}</div>
+                <div className="chat-text">{m.text}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+        {err && <p style={{ color: '#7A0A0A', fontWeight: 700, fontSize: 12 }}>{err}</p>}
+        <form className="chat-form" onSubmit={send}>
+          <input className="input-flex" placeholder="Сообщение..." value={text} onChange={(e) => setText(e.target.value)} maxLength={200} />
+          <button className="primary-btn small" type="submit" disabled={sending || !text.trim()}>Отправить</button>
+        </form>
+      </div>
+    </div>
+  )
+}
+
 // ===== ПОКЕР =====
 function PokerFullscreen({
-  tournament, pokerState, myId, tick, canModerate, onExit, onAction, onKick, onBan, onMute, onError,
+  tournament, pokerState, myId, canModerate, onExit, onAction, onReveal, onKick, onBan, onMute, onError, onOpenChat,
 }: {
-  tournament: Tournament; pokerState: PokerState | null; myId?: number; tick: number;
+  tournament: Tournament; pokerState: PokerState | null; myId?: number;
   canModerate: boolean;
   onExit: () => void;
   onAction: (action: string, amount?: number) => void;
+  onReveal: (show: boolean) => void;
   onKick: (userId: number) => Promise<void>;
   onBan: (userId: number) => Promise<void>;
   onMute: (userId: number) => Promise<void>;
   onError: (msg: string) => void;
+  onOpenChat: () => void;
 }) {
   const players = pokerState?.players || []
   const myPlayer = players.find((p) => p.id === myId) || null
@@ -267,6 +346,15 @@ function PokerFullscreen({
   const myToCall = pokerState && myPlayer ? Math.max(0, pokerState.currentBet - myPlayer.bet) : 0
   const isFinished = pokerState?.phase === 'finished'
   const winAmounts = pokerState?.winAmounts || {}
+
+  const [tick, setTick] = useState(Date.now())
+  useEffect(() => {
+    if (!pokerState) return
+    const needTick = pokerState.phase !== 'finished' || (!!pokerState.revealDeadline && !pokerState.revealApplied)
+    if (!needTick) return
+    const id = setInterval(() => setTick(Date.now()), 100)
+    return () => clearInterval(id)
+  }, [pokerState?.phase, pokerState?.revealDeadline, pokerState?.revealApplied])
 
   const [raiseModal, setRaiseModal] = useState<{ open: boolean; min: number; max: number; value: string }>({ open: false, min: 0, max: 0, value: '' })
   const [menuPlayer, setMenuPlayer] = useState<PokerPlayer | null>(null)
@@ -287,16 +375,23 @@ function PokerFullscreen({
     onAction('raise', Math.round(amount))
   }
 
-  const activeNonFolded = players.filter((p) => !p.folded)
-  const hasShowdown = Object.keys(pokerState?.handNames || {}).length > 0 && isFinished
+  const showReveal = !!pokerState && pokerState.phase === 'finished' && !pokerState.revealApplied && !!pokerState.revealDeadline && tick < pokerState.revealDeadline
+  const myRevealVote = !!pokerState?.myRevealVote
+  const revealSec = pokerState?.revealDeadline ? Math.max(0, Math.ceil((pokerState.revealDeadline - tick) / 1000)) : 0
+  const tournamentFinished = tournament.status === 'finished'
 
   return (
     <div className="poker-fullscreen">
       <div className="poker-topbar">
         <button className="poker-exit-btn" onClick={onExit}>← В лобби</button>
         <div className="title">{tournament.title}</div>
-        {pokerState && <div className="meta">#{pokerState.handNumber} · {pokerState.phase}</div>}
+        {pokerState && <div className="meta">#{pokerState.handNumber}</div>}
+        <button className="poker-chat-btn" onClick={onOpenChat}>Чат</button>
       </div>
+
+      {tournamentFinished && (
+        <div className="finished-banner">Турнир завершён. Возврат в лобби...</div>
+      )}
 
       <div className="poker-table-area">
         <div className="table-felt" />
@@ -304,7 +399,7 @@ function PokerFullscreen({
           <div className="board-cards">
             {Array.from({ length: 5 }).map((_, i) => {
               const c = pokerState?.communityCards[i]
-              return <CardFlip key={`board-${i}-${c || 'hidden'}`} card={c} revealed={!!c} width={50} height={72} board delay={i * 120} />
+              return <CardFlip key={`board-${i}-${c || 'hidden'}`} card={c} revealed={!!c} width={50} height={72} board delay={i * 100} />
             })}
           </div>
           <div className="board-info">
@@ -353,31 +448,20 @@ function PokerFullscreen({
             </div>
           )
         })}
-
-        {hasShowdown && (
-          <div className="showdown-overlay">
-            <div className="showdown-panel">
-              <div className="showdown-title">🃏 Вскрытие</div>
-              {activeNonFolded.map((p) => {
-                const win = winAmounts[String(p.id)] || 0
-                return (
-                  <div key={p.id} className={`showdown-row ${win > 0 ? 'is-winner' : ''}`}>
-                    <Avatar photoUrl={p.photoUrl} name={p.firstName} size={34} winner={win > 0} />
-                    <div className="showdown-info">
-                      <div className="showdown-name">{p.firstName}</div>
-                      <div className="showdown-hand">{pokerState?.handNames?.[String(p.id)] || ''}</div>
-                    </div>
-                    <div className="showdown-cards">
-                      {p.cards?.map((c, i) => <CardFlip key={i} card={c} revealed={true} width={34} height={48} small delay={i * 180} />)}
-                    </div>
-                    {win > 0 && <div className="showdown-win">+{win}</div>}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
       </div>
+
+      {showReveal && (
+        <div className="reveal-side-panel">
+          <div className="reveal-title">Показать карты?</div>
+          <div className="reveal-count">{revealSec}с</div>
+          <button
+            className={`reveal-toggle-btn ${myRevealVote ? 'active' : ''}`}
+            onClick={() => onReveal(!myRevealVote)}
+          >
+            {myRevealVote ? '✓ Показать' : 'Показать'}
+          </button>
+        </div>
+      )}
 
       <div className="my-zone">
         <div className="my-zone-top">
@@ -412,28 +496,20 @@ function PokerFullscreen({
                   }
                 </p>
                 {myPlayer.lastAction && <div style={{ marginTop: 4 }}><ActionBadge action={myPlayer.lastAction} /></div>}
+                {(winAmounts[String(myPlayer.id)] || 0) > 0 && (
+                  <div className="win-badge">+{winAmounts[String(myPlayer.id)]} 🪙</div>
+                )}
               </div>
             </>
           ) : <p className="hint">Вы наблюдаете за столом</p>}
           {myPlayer && (
             <div className="my-cards">
               {pokerState?.myCards?.length && !pokerState?.myFolded
-                ? pokerState.myCards.map((c, i) => <CardFlip key={`my-${i}-${c}`} card={c} revealed={true} width={56} height={80} delay={i * 100} />)
+                ? pokerState.myCards.map((c, i) => <CardFlip key={`my-${i}-${c}`} card={c} revealed={true} width={56} height={80} delay={i * 90} />)
                 : (<><CardFlip key="my-h0" revealed={false} width={56} height={80} /><CardFlip key="my-h1" revealed={false} width={56} height={80} /></>)}
             </div>
           )}
         </div>
-
-        {isFinished && pokerState?.winners?.length ? (
-          <div className="winner-banner">
-            🏆 {pokerState.winners.map((id) => {
-              const pl = players.find((x) => x.id === id)
-              const amt = winAmounts[String(id)] || 0
-              const h = pokerState.handNames?.[String(id)]
-              return pl?.firstName ? `${pl.firstName}${h ? ' (' + h + ')' : ''} +${amt}` : 'Игрок'
-            }).join(', ')}
-          </div>
-        ) : null}
 
         {pokerState && !isFinished && myPlayer && (
           pokerState.myFolded ? (
@@ -457,7 +533,7 @@ function PokerFullscreen({
           )
         )}
 
-        {pokerState && isFinished && <div className="my-status">Следующая раздача начнётся автоматически...</div>}
+        {pokerState && isFinished && <div className="my-status">Раздача завершена. Следующая начнётся автоматически...</div>}
         {!pokerState && <div className="my-status">Ожидание старта раздачи...</div>}
       </div>
 
@@ -717,9 +793,9 @@ function TournamentDetailModal({
           <div className="manage-box">
             <p style={{ fontWeight: 800, marginBottom: 8 }}>Управление</p>
             <div className="col-gap">
-              <button 
-                className="green-btn" 
-                onClick={handleStart} 
+              <button
+                className="green-btn"
+                onClick={handleStart}
                 disabled={busy || !canStartBtn}
               >
                 {tournament.status === 'live' ? 'Турнир идёт' : tournament.status === 'finished' ? 'Турнир завершён' : 'Начать турнир'}
@@ -773,26 +849,29 @@ function TournamentDetailModal({
 
 // ===== ЛОББИ ТУРНИРА =====
 function LobbyView({
-  lobbyId, onBack, onEnterGame, lobbyData, myId, onStartHand, onError,
+  onBack, onEnterGame, lobbyData, myId, onSeat, onUnseat, onOpenChat, busy,
 }: {
-  lobbyId: string
   onBack: () => void
   onEnterGame: () => void
   lobbyData: LobbyData | null
   myId?: number
-  onStartHand: () => void
-  onError: (msg: string) => void
+  onSeat: () => void
+  onUnseat: () => void
+  onOpenChat: () => void
+  busy: boolean
 }) {
   if (!lobbyData) return <p className="hint">Загрузка...</p>
   const t = lobbyData.tournament
   const isFinished = t.status === 'finished'
-  const canEnter = t.gameType === 'poker' && t.status === 'live' && t.joined
-  const canStartHand = t.gameType === 'poker' && t.status !== 'finished' && t.status !== 'cancelled' && t.joined && !lobbyData.activeHand
+  const isPoker = t.gameType === 'poker'
+  const mySeated = !!lobbyData.mySeated
+  const canSeat = isPoker && !isFinished && t.status !== 'cancelled'
 
   return (
     <>
       <div className="row-between" style={{ marginBottom: 8 }}>
         <button className="small-btn" onClick={onBack}>← Назад</button>
+        <button className="small-btn" onClick={onOpenChat}>Чат стола</button>
       </div>
       <h1>{t.title}</h1>
       <p className="hint" style={{ marginBottom: 10 }}>{GAME_LABELS[t.gameType]} · {STATUS_LABELS[t.status]}</p>
@@ -816,6 +895,44 @@ function LobbyView({
 
       {!isFinished && (
         <>
+          {canSeat && (
+            <div className="card">
+              <div className="row-between">
+                <div>
+                  <div style={{ fontWeight: 800 }}>Стол покера</div>
+                  <p className="hint">За столом: {lobbyData.seatedCount} / 8</p>
+                </div>
+                {mySeated ? <span className="badge status-live">Вы за столом</span> : <span className="badge">Не за столом</span>}
+              </div>
+              <div className="col-gap" style={{ marginTop: 10 }}>
+                {!mySeated && <button className="green-btn" onClick={onSeat} disabled={busy}>Сесть за стол</button>}
+                {mySeated && t.status === 'live' && (
+                  <button className="primary-btn" onClick={onEnterGame} disabled={busy}>Вернуться за стол</button>
+                )}
+                {mySeated && t.status !== 'live' && (
+                  <p className="hint" style={{ textAlign: 'center' }}>Вы сели за стол. Игра начнётся, когда сядут минимум 2 игрока.</p>
+                )}
+                {mySeated && <button className="secondary-btn" onClick={onUnseat} disabled={busy}>Встать из-за стола</button>}
+              </div>
+            </div>
+          )}
+
+          <div className="card">
+            <h2>Рейтинг игроков</h2>
+            {lobbyData.leaderboard.length === 0 && <p className="hint">Пока нет игроков.</p>}
+            {lobbyData.leaderboard.map((p, i) => (
+              <div key={p.id} className="results-rank-row">
+                <div className="rank-place">{i + 1}</div>
+                <Avatar photoUrl={p.photoUrl} name={p.firstName} size={32} />
+                <div className="rank-name">
+                  {p.firstName}{p.id === myId ? ' (вы)' : ''}
+                  {p.seated && <span className="badge" style={{ marginLeft: 6, padding: '2px 6px', fontSize: 10 }}>за столом</span>}
+                </div>
+                <div className="rank-stack">{p.stack} 🪙</div>
+              </div>
+            ))}
+          </div>
+
           <div className="card">
             <h2>Столы</h2>
             {lobbyData.tables.map((tb) => (
@@ -827,31 +944,19 @@ function LobbyView({
                   </div>
                   <span className="badge">{tb.playersCount}/{tb.maxSeats}</span>
                 </div>
+                {lobbyData.seatedInfo.length > 0 && (
+                  <div className="participants-row">
+                    {lobbyData.seatedInfo.slice(0, 8).map((p) => (
+                      <div key={p.id} className="participant-chip">
+                        <Avatar photoUrl={p.photoUrl} name={p.firstName} size={22} />
+                        <span>{p.firstName}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
-
-          <div className="card">
-            <h2>Таблица лидеров</h2>
-            {lobbyData.leaderboard.map((p, i) => (
-              <div key={p.id} className="results-rank-row">
-                <div className="rank-place">{i + 1}</div>
-                <Avatar photoUrl={p.photoUrl} name={p.firstName} size={32} />
-                <div className="rank-name">{p.firstName}{p.id === myId ? ' (вы)' : ''}</div>
-                <div className="rank-stack">{p.stack} 🪙</div>
-              </div>
-            ))}
-          </div>
-
-          {canEnter && (
-            <button className="green-btn" onClick={onEnterGame} style={{ marginTop: 8 }}>Войти в игру</button>
-          )}
-          {canStartHand && (
-            <button className="primary-btn" style={{ marginTop: 8 }} onClick={onStartHand}>Начать раздачу</button>
-          )}
-          {!canEnter && t.gameType === 'poker' && t.joined && t.status !== 'live' && !canStartHand && (
-            <p className="hint" style={{ textAlign: 'center', marginTop: 8 }}>Ожидание старта турнира...</p>
-          )}
         </>
       )}
     </>
@@ -874,7 +979,9 @@ function App() {
   const [lobbyData, setLobbyData] = useState<LobbyData | null>(null)
   const [gameId, setGameId] = useState<string | null>(null)
   const [pokerState, setPokerState] = useState<PokerState | null>(null)
-  const [tick, setTick] = useState(Date.now())
+
+  const [chatOpenId, setChatOpenId] = useState<string | null>(null)
+  const [lobbyBusy, setLobbyBusy] = useState(false)
 
   const [showCreate, setShowCreate] = useState(false)
   const [newTitle, setNewTitle] = useState('')
@@ -902,6 +1009,8 @@ function App() {
     setConfirmState({ open: true, title, text, onConfirm, danger })
   }, [])
   const closeConfirm = () => setConfirmState((s) => ({ ...s, open: false }))
+
+  const exitedManuallyRef = useRef(false)
 
   useEffect(() => {
     try { WebApp.setHeaderColor('#0F1F17'); WebApp.setBackgroundColor('#0F1F17') } catch {}
@@ -931,7 +1040,7 @@ function App() {
     loadData(false)
     const es = new EventSource('/api/events')
     es.addEventListener('update', () => loadData(true))
-    const timer = setInterval(() => loadData(true), 2000)
+    const timer = setInterval(() => loadData(true), 5000)
     return () => { es.close(); clearInterval(timer) }
   }, [loadData])
 
@@ -961,35 +1070,38 @@ function App() {
       } catch {}
     }
     poll()
-    const timer = setInterval(poll, 1000)
+    const timer = setInterval(poll, 800)
     return () => { alive = false; clearInterval(timer) }
   }, [gameId, tournaments])
 
   useEffect(() => {
-    if (!pokerState || pokerState.phase === 'finished') return
-    const id = setInterval(() => setTick(Date.now()), 100)
-    return () => clearInterval(id)
-  }, [pokerState])
+    if (!lobbyId || !lobbyData) return
+    if (exitedManuallyRef.current) return
+    if (lobbyData.mySeated && lobbyData.tournament.status === 'live' && lobbyData.tournament.gameType === 'poker') {
+      setGameId(lobbyId)
+    }
+  }, [lobbyId, lobbyData])
 
   useEffect(() => {
-    if (!gameId || !pokerState) return
-    if (pokerState.phase !== 'finished') return
+    if (!gameId) return
     const t = tournaments.find((x) => x.id === gameId)
-    if (!t || t.status !== 'finished') return
-    const timer = setTimeout(() => {
-      setGameId(null)
-      setPokerState(null)
-      setLobbyId(gameId)
-    }, 3000)
-    return () => clearTimeout(timer)
-  }, [pokerState, tournaments, gameId])
+    if (t && t.status === 'finished') {
+      const timer = setTimeout(() => {
+        setGameId(null)
+        setPokerState(null)
+        setLobbyId(gameId)
+        exitedManuallyRef.current = true
+      }, 3000)
+      return () => clearTimeout(timer)
+    }
+  }, [gameId, tournaments])
 
   const showTempNotice = (text: string) => { setNotice(text); setTimeout(() => setNotice(null), 2500) }
 
   const selectedTournament = useMemo(() => tournaments.find((t) => t.id === selectedId) || null, [tournaments, selectedId])
   const gameTournament = useMemo(() => tournaments.find((t) => t.id === gameId) || null, [tournaments, gameId])
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreate = async (e: FormEvent) => {
     e.preventDefault()
     if (!newTitle.trim()) { setError('Введите название'); return }
     let startAtIso: string | undefined = undefined
@@ -1029,6 +1141,13 @@ function App() {
       await apiFetch(`/api/tournaments/${encodeURIComponent(gameId)}/poker/action`, { method: 'POST', body: JSON.stringify({ action, amount }) })
     } catch (e: any) { setError(e.message) }
   }
+  const handleReveal = async (show: boolean) => {
+    if (!gameId) return
+    try {
+      await apiFetch(`/api/tournaments/${encodeURIComponent(gameId)}/poker/reveal`, { method: 'POST', body: JSON.stringify({ show }) })
+      setPokerState((prev) => prev ? { ...prev, myRevealVote: show } : prev)
+    } catch (e: any) { setError(e.message) }
+  }
   const handleKick = async (userId: number) => {
     if (!gameId) return
     try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(gameId)}/kick`, { method: 'POST', body: JSON.stringify({ userId }) }); showTempNotice('Игрок кикнут'); await loadData(true) } catch (e: any) { setError(e.message) }
@@ -1039,15 +1158,28 @@ function App() {
   const handleMute = async (userId: number) => {
     try { setError(null); await apiFetch(`/api/owner/users/${userId}/mute`, { method: 'POST', body: JSON.stringify({ muted: true }) }); showTempNotice('Замучен'); await loadData(true) } catch (e: any) { setError(e.message) }
   }
-  const handleStartHand = async () => {
-    if (!lobbyId) return
+
+  const handleSeat = async () => {
+    if (!lobbyId || lobbyBusy) return
+    setLobbyBusy(true); setError(null)
     try {
-      setError(null)
-      await apiFetch(`/api/tournaments/${encodeURIComponent(lobbyId)}/poker/start`, { method: 'POST' })
-      showTempNotice('Раздача начата')
-      setGameId(lobbyId)
-      setLobbyId(null)
-    } catch (e: any) { setError(e.message) }
+      const res = await apiFetch<{ tournament: Tournament }>(`/api/tournaments/${encodeURIComponent(lobbyId)}/seat`, { method: 'POST' })
+      exitedManuallyRef.current = false
+      showTempNotice('Вы сели за стол')
+      await loadData(true)
+      if (res.tournament.status === 'live') {
+        setGameId(lobbyId)
+      }
+    } catch (e: any) { setError(e.message) } finally { setLobbyBusy(false) }
+  }
+  const handleUnseat = async () => {
+    if (!lobbyId || lobbyBusy) return
+    setLobbyBusy(true); setError(null)
+    try {
+      await apiFetch(`/api/tournaments/${encodeURIComponent(lobbyId)}/unseat`, { method: 'POST' })
+      showTempNotice('Вы встали из-за стола')
+      await loadData(true)
+    } catch (e: any) { setError(e.message) } finally { setLobbyBusy(false) }
   }
 
   const loadOwnerUsers = async (q = '') => {
@@ -1094,7 +1226,7 @@ function App() {
   const loadAudit = async () => {
     try { const data = await apiFetch<{ auditLog: AuditEntry[] }>('/api/owner/audit'); setAuditLog(data.auditLog) } catch (e: any) { setError(e.message) }
   }
-  const handleCreateAnnouncement = async (e: React.FormEvent) => {
+  const handleCreateAnnouncement = async (e: FormEvent) => {
     e.preventDefault(); if (!annText.trim()) return
     try { setError(null); await apiFetch('/api/announcements', { method: 'POST', body: JSON.stringify({ text: annText.trim() }) }); setAnnText(''); showTempNotice('Опубликовано'); await loadData(true) } catch (e: any) { setError(e.message) }
   }
@@ -1114,15 +1246,17 @@ function App() {
           tournament={gameTournament}
           pokerState={pokerState}
           myId={me?.user?.id}
-          tick={tick}
           canModerate={!!me?.isOwner || !!gameTournament.canManage}
-          onExit={() => { setGameId(null); setPokerState(null); setLobbyId(gameId) }}
+          onExit={() => { exitedManuallyRef.current = true; setGameId(null); setPokerState(null); setLobbyId(gameId) }}
           onAction={handlePokerAction}
+          onReveal={handleReveal}
           onKick={handleKick}
           onBan={handleBan}
           onMute={handleMute}
           onError={(msg) => { setError(msg); setTimeout(() => setError(null), 3000) }}
+          onOpenChat={() => setChatOpenId(gameId)}
         />
+        {chatOpenId && <ChatModal tournamentId={chatOpenId} myId={me?.user?.id} onClose={() => setChatOpenId(null)} />}
         {notice && <div className="toast">{notice}</div>}
         {error && <div className="error-box"><span>{error}</span><button onClick={() => setError(null)}>×</button></div>}
         <ConfirmModal
@@ -1140,14 +1274,16 @@ function App() {
     return (
       <div className="app">
         <LobbyView
-          lobbyId={lobbyId}
           onBack={() => { setLobbyId(null); setLobbyData(null) }}
-          onEnterGame={() => setGameId(lobbyId)}
+          onEnterGame={() => { exitedManuallyRef.current = false; setGameId(lobbyId) }}
           lobbyData={lobbyData}
           myId={me?.user?.id}
-          onStartHand={handleStartHand}
-          onError={(msg) => { setError(msg); setTimeout(() => setError(null), 3000) }}
+          onSeat={handleSeat}
+          onUnseat={handleUnseat}
+          onOpenChat={() => setChatOpenId(lobbyId)}
+          busy={lobbyBusy}
         />
+        {chatOpenId && <ChatModal tournamentId={chatOpenId} myId={me?.user?.id} onClose={() => setChatOpenId(null)} />}
         {notice && <div className="toast">{notice}</div>}
         {error && <div className="error-box"><span>{error}</span><button onClick={() => setError(null)}>×</button></div>}
         <ConfirmModal
@@ -1387,7 +1523,6 @@ function App() {
         </>
       )}
 
-      {/* Нижняя навигация — без эмодзи, крупный жирный шрифт */}
       <div className="bottom-nav">
         <button className={tab === 'home' ? 'active' : ''} onClick={() => setTab('home')}>Главная</button>
         <button className={tab === 'tournaments' ? 'active' : ''} onClick={() => setTab('tournaments')}>Турниры</button>

@@ -19,6 +19,12 @@ interface MeResponse {
   user: TgUser | null
 }
 
+interface ParticipantInfo {
+  id: number
+  firstName: string
+  username: string
+}
+
 interface Tournament {
   id: string
   title: string
@@ -33,15 +39,15 @@ interface Tournament {
   participants: number[]
   createdAt: string
   participantsCount?: number
+  participantsInfo?: ParticipantInfo[]
   joined?: boolean
   canManage?: boolean
-  isOwner?: boolean
 }
 
 const STATUS_LABELS: Record<Tournament['status'], string> = {
   draft: 'Черновик',
   scheduled: 'Запланирован',
-  open: 'Открыт для участия',
+  open: 'Открыт',
   live: 'Идёт',
   finished: 'Завершён',
   cancelled: 'Отменён',
@@ -83,6 +89,13 @@ function formatDate(iso: string | null) {
   }
 }
 
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[1][0]).toUpperCase()
+}
+
 function App() {
   const [me, setMe] = useState<MeResponse | null>(null)
   const [tournaments, setTournaments] = useState<Tournament[]>([])
@@ -90,6 +103,7 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const [showCreate, setShowCreate] = useState(false)
   const [newTitle, setNewTitle] = useState('')
@@ -99,36 +113,66 @@ function App() {
   const [newStartAt, setNewStartAt] = useState('')
   const [newStatus, setNewStatus] = useState<Tournament['status']>('open')
 
-  const loadData = useCallback(async () => {
+  useEffect(() => {
     try {
-      setError(null)
+      WebApp.setHeaderColor('#160F26')
+      WebApp.setBackgroundColor('#160F26')
+    } catch {}
+  }, [])
+
+  const loadData = useCallback(async (silent = false) => {
+    try {
+      if (!silent) setError(null)
       const meData = await apiFetch<MeResponse>('/api/me')
       setMe(meData)
       if (meData.authenticated && meData.role !== 'banned') {
         const listData = await apiFetch<{ tournaments: Tournament[] }>('/api/tournaments')
         setTournaments(listData.tournaments)
+      } else {
+        setTournaments([])
       }
     } catch (e: any) {
-      setError(e.message || 'Не удалось загрузить данные')
+      if (!silent) setError(e.message || 'Не удалось загрузить данные')
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    loadData()
+    loadData(false)
+
+    const es = new EventSource('/api/events')
+    es.addEventListener('update', () => {
+      loadData(true)
+    })
+
+    const timer = setInterval(() => {
+      loadData(true)
+    }, 2000)
+
+    return () => {
+      es.close()
+      clearInterval(timer)
+    }
   }, [loadData])
 
   const showTempNotice = (text: string) => {
     setNotice(text)
-    setTimeout(() => setNotice(null), 3000)
+    setTimeout(() => setNotice(null), 2500)
   }
+
+  const selectedTournament = useMemo(
+    () => tournaments.find((t) => t.id === selectedId) || null,
+    [tournaments, selectedId]
+  )
 
   const handleJoin = async (id: string) => {
     try {
+      setError(null)
       await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/join`, { method: 'POST' })
-      showTempNotice('Вы записаны на турнир')
-      await loadData()
+      showTempNotice('Вы вступили в турнир')
+      setSelectedId(id)
+      await loadData(true)
     } catch (e: any) {
       setError(e.message)
     }
@@ -136,9 +180,10 @@ function App() {
 
   const handleLeave = async (id: string) => {
     try {
+      setError(null)
       await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/leave`, { method: 'POST' })
       showTempNotice('Вы вышли из турнира')
-      await loadData()
+      await loadData(true)
     } catch (e: any) {
       setError(e.message)
     }
@@ -146,12 +191,13 @@ function App() {
 
   const handleStatusChange = async (id: string, status: Tournament['status']) => {
     try {
+      setError(null)
       await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       })
       showTempNotice('Статус обновлён')
-      await loadData()
+      await loadData(true)
     } catch (e: any) {
       setError(e.message)
     }
@@ -161,9 +207,11 @@ function App() {
     const confirmed = window.confirm('Удалить турнир без возможности восстановления?')
     if (!confirmed) return
     try {
+      setError(null)
       await apiFetch(`/api/tournaments/${encodeURIComponent(id)}`, { method: 'DELETE' })
       showTempNotice('Турнир удалён')
-      await loadData()
+      if (selectedId === id) setSelectedId(null)
+      await loadData(true)
     } catch (e: any) {
       setError(e.message)
     }
@@ -177,7 +225,7 @@ function App() {
     }
     try {
       setError(null)
-      await apiFetch('/api/tournaments', {
+      const res = await apiFetch<{ tournament: Tournament }>('/api/tournaments', {
         method: 'POST',
         body: JSON.stringify({
           title: newTitle.trim(),
@@ -196,7 +244,8 @@ function App() {
       setShowCreate(false)
       showTempNotice('Турнир создан')
       setTab('tournaments')
-      await loadData()
+      await loadData(true)
+      if (res?.tournament?.id) setSelectedId(res.tournament.id)
     } catch (e: any) {
       setError(e.message)
     }
@@ -210,7 +259,9 @@ function App() {
   if (loading) {
     return (
       <div className="app">
-        <p>Загрузка...</p>
+        <div className="card">
+          <p>Загрузка турниров...</p>
+        </div>
       </div>
     )
   }
@@ -241,20 +292,22 @@ function App() {
       {/* ==== ГЛАВНАЯ ==== */}
       {tab === 'home' && (
         <>
-          <h1>Привет, {displayName}! 👋</h1>
-          <p className="hint">{roleLabel}</p>
+          <div className="hero-card">
+            <h1>Привет, {displayName}! 👋</h1>
+            <p className="role-pill">{roleLabel}</p>
+          </div>
 
           <div className="card">
             <p><strong>Актуальные турниры:</strong> {activeTournaments.length}</p>
-            <p className="hint">Выберите раздел внизу экрана.</p>
+            <p className="hint">Список обновляется в реальном времени.</p>
           </div>
 
           {activeTournaments.length > 0 ? (
-            <div className="card">
+            <div className="card highlight-card">
               <p><strong>Ближайший турнир:</strong></p>
-              <p>{activeTournaments[0].title}</p>
+              <p className="tournament-title">{activeTournaments[0].title}</p>
               <p className="hint">
-                {GAME_LABELS[activeTournaments[0].gameType]} · {STATUS_LABELS[activeTournaments[0].status]} · {formatDate(activeTournaments[0].startAt)}
+                {GAME_LABELS[activeTournaments[0].gameType]} · {STATUS_LABELS[activeTournaments[0].status]} · Участников: {activeTournaments[0].participantsCount ?? 0}
               </p>
               <button className="primary-btn" onClick={() => setTab('tournaments')}>
                 Перейти к турнирам
@@ -274,7 +327,7 @@ function App() {
           <div className="row-between">
             <h1>Турниры</h1>
             {me?.isOwner && (
-              <button className="primary-btn small" onClick={() => setShowCreate((v) => !v)}>
+              <button className="orange-btn small" onClick={() => setShowCreate((v) => !v)}>
                 + Создать
               </button>
             )}
@@ -340,59 +393,50 @@ function App() {
           )}
 
           {tournaments.map((t) => (
-            <div key={t.id} className="card">
+            <div key={t.id} className="card tournament-card">
               <div className="row-between">
-                <strong>{t.title}</strong>
+                <strong className="tournament-title">{t.title}</strong>
                 <span className={`badge status-${t.status}`}>{STATUS_LABELS[t.status]}</span>
               </div>
-              <p className="hint">
-                {GAME_LABELS[t.gameType]} · Старт: {formatDate(t.startAt)} · Участников: {t.participantsCount ?? t.participants.length}
-              </p>
-              {t.description && <p>{t.description}</p>}
-              {t.rules && <p className="hint">Правила: {t.rules}</p>}
 
-              {me?.authenticated && me.role !== 'banned' && (
-                <div className="row-gap" style={{ marginTop: 10 }}>
-                  {t.status === 'open' || t.status === 'scheduled' ? (
-                    t.joined ? (
-                      <button className="secondary-btn" onClick={() => handleLeave(t.id)}>
-                        Выйти из турнира
-                      </button>
-                    ) : (
-                      <button className="primary-btn" onClick={() => handleJoin(t.id)}>
-                        Вступить
-                      </button>
-                    )
-                  ) : (
-                    <span className="hint">
-                      {t.status === 'live' ? 'Турнир уже идёт' : t.status === 'finished' ? 'Турнир завершён' : 'Запись закрыта'}
-                    </span>
+              <p className="hint">
+                {GAME_LABELS[t.gameType]} · Старт: {formatDate(t.startAt)} · Участников: <strong>{t.participantsCount ?? t.participants.length}</strong>
+              </p>
+
+              {t.description && <p className="desc">{t.description}</p>}
+
+              {/* Мини-список участников */}
+              {t.participantsInfo && t.participantsInfo.length > 0 && (
+                <div className="participants-row">
+                  {t.participantsInfo.slice(0, 5).map((p) => (
+                    <div key={p.id} className="participant-chip" title={p.username ? '@' + p.username : p.firstName}>
+                      <span className="avatar">{initials(p.firstName)}</span>
+                      <span className="pname">{p.firstName}</span>
+                    </div>
+                  ))}
+                  {t.participantsInfo.length > 5 && (
+                    <span className="more-participants">+{t.participantsInfo.length - 5}</span>
                   )}
                 </div>
               )}
 
-              {t.canManage && (
-                <div className="manage-box">
-                  <p className="hint"><strong>Управление (владелец/админ):</strong></p>
-                  <div className="row-gap wrap">
-                    {t.status !== 'open' && (
-                      <button className="small-btn" onClick={() => handleStatusChange(t.id, 'open')}>Открыть запись</button>
-                    )}
-                    {t.status !== 'live' && t.status !== 'finished' && (
-                      <button className="small-btn" onClick={() => handleStatusChange(t.id, 'live')}>Запустить</button>
-                    )}
-                    {t.status !== 'finished' && (
-                      <button className="small-btn" onClick={() => handleStatusChange(t.id, 'finished')}>Завершить</button>
-                    )}
-                    {t.status !== 'cancelled' && (
-                      <button className="small-btn" onClick={() => handleStatusChange(t.id, 'cancelled')}>Отменить</button>
-                    )}
-                    {me?.isOwner && (
-                      <button className="small-btn danger" onClick={() => handleDelete(t.id)}>Удалить</button>
-                    )}
-                  </div>
-                </div>
-              )}
+              <div className="row-gap wrap" style={{ marginTop: 10 }}>
+                <button className="secondary-btn small-flex" onClick={() => setSelectedId(t.id)}>
+                  Открыть комнату
+                </button>
+
+                {me?.authenticated && me.role !== 'banned' && (t.status === 'open' || t.status === 'scheduled') && (
+                  t.joined ? (
+                    <button className="warning-btn small-flex" onClick={() => handleLeave(t.id)}>
+                      Выйти
+                    </button>
+                  ) : (
+                    <button className="green-btn small-flex" onClick={() => handleJoin(t.id)}>
+                      Вступить
+                    </button>
+                  )
+                )}
+              </div>
             </div>
           ))}
         </>
@@ -402,14 +446,19 @@ function App() {
       {tab === 'profile' && (
         <>
           <h1>Профиль</h1>
-          <div className="card">
-            <p><strong>Имя:</strong> {displayName}</p>
+          <div className="card profile-card">
+            <div className="profile-header">
+              <span className="avatar big">{initials(displayName)}</span>
+              <div>
+                <p><strong>{displayName}</strong></p>
+                <p className="hint">{roleLabel}</p>
+              </div>
+            </div>
             <p><strong>Telegram ID:</strong> {me?.user?.id ?? WebApp.initDataUnsafe?.user?.id ?? '—'}</p>
             <p><strong>Username:</strong> {me?.user?.username ? '@' + me.user.username : '—'}</p>
-            <p><strong>Роль:</strong> {roleLabel}</p>
-            <p><strong>Владелец платформы ID:</strong> {me?.ownerId}</p>
+            <p><strong>ID владельца:</strong> {me?.ownerId}</p>
           </div>
-          <button className="secondary-btn" onClick={loadData}>Обновить данные</button>
+          <button className="secondary-btn" onClick={() => loadData(false)}>Обновить данные</button>
         </>
       )}
 
@@ -417,17 +466,108 @@ function App() {
       {tab === 'owner' && me?.isOwner && (
         <>
           <h1>Панель владельца</h1>
-          <div className="card">
-            <p>Вы вошли как владелец <strong>@{OWNER_USERNAME_FALLBACK}</strong> (ID {me.ownerId}).</p>
-            <p className="hint">Здесь позже появятся управление доступом, жалобами, объявлениями и журналом аудита.</p>
+          <div className="card highlight-card">
+            <p>Владелец: <strong>@Dimo0nchik</strong> (ID {me.ownerId})</p>
+            <p className="hint">Здесь дальше появятся администраторы, жалобы, объявления и журнал действий.</p>
           </div>
           <div className="card">
             <p><strong>Всего турниров:</strong> {tournaments.length}</p>
-            <button className="primary-btn" onClick={() => { setTab('tournaments'); setShowCreate(true) }}>
+            <button className="orange-btn" onClick={() => { setTab('tournaments'); setShowCreate(true) }}>
               + Создать турнир
             </button>
           </div>
         </>
+      )}
+
+      {/* ==== КОМНАТА ТУРНИРА (МОДАЛКА) ==== */}
+      {selectedTournament && (
+        <div className="modal-backdrop" onClick={() => setSelectedId(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between">
+              <h2>{selectedTournament.title}</h2>
+              <button className="close-btn" onClick={() => setSelectedId(null)}>×</button>
+            </div>
+
+            <div className="row-gap wrap" style={{ marginBottom: 10 }}>
+              <span className={`badge status-${selectedTournament.status}`}>
+                {STATUS_LABELS[selectedTournament.status]}
+              </span>
+              <span className="badge badge-purple">
+                {GAME_LABELS[selectedTournament.gameType]}
+              </span>
+            </div>
+
+            <p className="hint">Старт: {formatDate(selectedTournament.startAt)}</p>
+            {selectedTournament.description && (
+              <p className="desc">{selectedTournament.description}</p>
+            )}
+            {selectedTournament.rules && (
+              <div className="rules-box">
+                <strong>Правила:</strong>
+                <p>{selectedTournament.rules}</p>
+              </div>
+            )}
+
+            <div className="participants-box">
+              <p><strong>Участники ({selectedTournament.participantsInfo?.length ?? 0}):</strong></p>
+              {selectedTournament.participantsInfo && selectedTournament.participantsInfo.length > 0 ? (
+                <div className="participants-list">
+                  {selectedTournament.participantsInfo.map((p) => (
+                    <div key={p.id} className="participant-row">
+                      <span className="avatar">{initials(p.firstName)}</span>
+                      <span>{p.firstName}</span>
+                      {p.username && <span className="hint">@{p.username}</span>}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="hint">Пока никто не вступил. Будьте первым!</p>
+              )}
+            </div>
+
+            {me?.authenticated && me.role !== 'banned' && (selectedTournament.status === 'open' || selectedTournament.status === 'scheduled') && (
+              <div style={{ marginTop: 12 }}>
+                {selectedTournament.joined ? (
+                  <button className="warning-btn" onClick={() => handleLeave(selectedTournament.id)}>
+                    Выйти из турнира
+                  </button>
+                ) : (
+                  <button className="green-btn" onClick={() => handleJoin(selectedTournament.id)}>
+                    Вступить в турнир
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Управление для владельца/админа */}
+            {selectedTournament.canManage && (
+              <div className="manage-box">
+                <p className="hint"><strong>Управление турниром:</strong></p>
+                <div className="row-gap wrap">
+                  {selectedTournament.status !== 'open' && (
+                    <button className="small-btn" onClick={() => handleStatusChange(selectedTournament.id, 'open')}>Открыть запись</button>
+                  )}
+                  {selectedTournament.status !== 'live' && selectedTournament.status !== 'finished' && (
+                    <button className="small-btn" onClick={() => handleStatusChange(selectedTournament.id, 'live')}>Запустить</button>
+                  )}
+                  {selectedTournament.status !== 'finished' && (
+                    <button className="small-btn" onClick={() => handleStatusChange(selectedTournament.id, 'finished')}>Завершить</button>
+                  )}
+                  {selectedTournament.status !== 'cancelled' && (
+                    <button className="small-btn" onClick={() => handleStatusChange(selectedTournament.id, 'cancelled')}>Отменить</button>
+                  )}
+                  {me?.isOwner && (
+                    <button className="small-btn danger" onClick={() => handleDelete(selectedTournament.id)}>Удалить</button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="game-placeholder">
+              🎮 Игровой экран ({GAME_LABELS[selectedTournament.gameType]}) появится здесь после утверждения правил игры.
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ==== НИЖНЯЯ НАВИГАЦИЯ ==== */}
@@ -442,7 +582,5 @@ function App() {
     </div>
   )
 }
-
-const OWNER_USERNAME_FALLBACK = 'Dimo0nchik'
 
 export default App

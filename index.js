@@ -8,7 +8,8 @@ import { execSync } from 'node:child_process'
 
 const OWNER_ID = 7883953756
 const OWNER_USERNAME = 'Dimo0nchik'
-const WEBAPP_URL = 'https://bot-1798009298-9261-bart0s.bothost.tech'
+// ?v=3 — новая версия URL, чтобы Telegram не показывал старый кэш
+const WEBAPP_URL = 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=3'
 const BOT_TOKEN = '9110688511:AAF7MPwR6joRu6732IrBuG8hPD0ZwEQ8fvQ'
 
 const TURN_TIME_MS = 60_000
@@ -37,7 +38,7 @@ function defaultDb() {
         id: 'demo-1',
         title: 'Демо-турнир по колесу',
         description: 'Пробный турнир для проверки платформы.',
-        rules: 'Правила будут утверждены отдельно.',
+        rules: '',
         gameType: 'wheel',
         status: 'open',
         visibility: 'public',
@@ -665,7 +666,7 @@ const server = http.createServer(async (req, res) => {
         const tournament = {
           id: crypto.randomUUID(), title,
           description: String(body.description || '').trim(),
-          rules: String(body.rules || '').trim(),
+          rules: '',
           gameType, status, visibility,
           joinRequests: [],
           startAt: body.startAt ? new Date(body.startAt).toISOString() : new Date().toISOString(),
@@ -978,13 +979,21 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { error: 'API route not found' })
     }
 
+    // ==== СТАТИКА MINI APP ====
     const urlPath = decodeURIComponent(pathname)
     let filePath = path.join(DIST_DIR, urlPath === '/' ? 'index.html' : urlPath)
     if (!filePath.startsWith(DIST_DIR)) { res.writeHead(403); res.end('Forbidden'); return }
     if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) filePath = path.join(DIST_DIR, 'index.html')
     if (!fs.existsSync(filePath)) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end('<h1>Mini App ещё не собран</h1>'); return }
     const ext = path.extname(filePath).toLowerCase()
-    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' })
+    const isHtml = ext === '.html' || urlPath === '/' || urlPath === '/index.html'
+    // HTML отдаём БЕЗ кэша (чтобы Telegram всегда брал свежий), ассеты с хэшем кэшируем надолго
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': isHtml ? 'no-cache, no-store, must-revalidate' : 'public, max-age=31536000, immutable',
+      'Pragma': 'no-cache',
+      'Expires': '0',
+    })
     fs.createReadStream(filePath).pipe(res)
   } catch (err) {
     console.error('HTTP error:', err)

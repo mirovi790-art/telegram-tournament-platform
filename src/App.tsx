@@ -113,7 +113,6 @@ function initials(name: string) {
   return (parts[0][0] + parts[1][0]).toUpperCase()
 }
 
-// Безопасный разбор даты без регулярных выражений
 function parseDateInput(s: string): { d: number; m: number; y: number } | null {
   const t = s.trim()
   if (!t) return null
@@ -142,7 +141,6 @@ function parseTimeInput(s: string): { h: number; mi: number } | null {
   return { h, mi }
 }
 
-// ===== АВАТАР С ТАЙМЕРОМ =====
 function Avatar({
   photoUrl, name, size = 26, timeLeftMs, totalMs, active = false, dimmed = false,
 }: { photoUrl?: string; name: string; size?: number; timeLeftMs?: number; totalMs?: number; active?: boolean; dimmed?: boolean }) {
@@ -199,7 +197,6 @@ function Avatar({
   )
 }
 
-// ===== КАРТА С 3D-ПЕРЕВОРОТОМ =====
 function CardFlip({
   card, revealed, width = 56, height = 80, small = false, board = false, delay = 0,
 }: { card?: string | null; revealed: boolean; width?: number; height?: number; small?: boolean; board?: boolean; delay?: number }) {
@@ -282,7 +279,6 @@ function getOpponentSeat(total: number, index: number) {
   return { left: `${cx + rx * Math.cos(rad)}%`, top: `${cy + ry * Math.sin(rad)}%` }
 }
 
-// ===== ПОЛНОЭКРАННЫЙ ПОКЕР =====
 function PokerFullscreen({
   tournament, pokerState, myId, tick, onExit, onAction,
 }: {
@@ -388,7 +384,7 @@ function PokerFullscreen({
                       <CardFlip key={`opp-${p.id}-h0`} revealed={false} width={36} height={52} small />
                       <CardFlip key={`opp-${p.id}-h1`} revealed={false} width={36} height={52} small />
                     </>
-                  )
+                  )}
               </div>
             </div>
           )
@@ -438,7 +434,8 @@ function PokerFullscreen({
                     <CardFlip key="my-h0" revealed={false} width={58} height={84} />
                     <CardFlip key="my-h1" revealed={false} width={58} height={84} />
                   </>
-                )}
+                )
+              }
             </div>
           )}
         </div>
@@ -709,7 +706,6 @@ function App() {
       {notice && <div className="toast">{notice}</div>}
       {error && <div className="error-box"><span>{error}</span><button onClick={() => setError(null)}>×</button></div>}
 
-      {/* ГЛАВНАЯ */}
       {tab === 'home' && (
         <>
           <div className="hero-card"><h1>Привет, {displayName}! 👋</h1><p className="role-pill">{roleLabel}</p></div>
@@ -733,7 +729,6 @@ function App() {
         </>
       )}
 
-      {/* ТУРНИРЫ */}
       {tab === 'tournaments' && (
         <>
           <div className="row-between">
@@ -855,7 +850,6 @@ function App() {
         </>
       )}
 
-      {/* ПРОФИЛЬ */}
       {tab === 'profile' && (
         <>
           <h1>Профиль</h1>
@@ -875,7 +869,6 @@ function App() {
         </>
       )}
 
-      {/* ПАНЕЛЬ ВЛАДЕЛЬЦА */}
       {tab === 'owner' && me?.isOwner && (
         <>
           <h1>Панель владельца</h1>
@@ -926,7 +919,6 @@ function App() {
         </>
       )}
 
-      {/* КОМНАТА ТУРНИРА */}
       {selectedTournament && (
         <div className="modal-backdrop" onClick={() => setSelectedId(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
@@ -1038,7 +1030,6 @@ function App() {
         </div>
       )}
 
-      {/* ЛОББИ ТУРНИРА */}
       {lobbyId && (
         <div className="modal-backdrop" onClick={() => setLobbyId(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
@@ -1135,7 +1126,6 @@ function App() {
         </div>
       )}
 
-      {/* ПОЛНОЭКРАННЫЙ ПОКЕРНЫЙ СТОЛ */}
       {gameTournament && gameTournament.gameType === 'poker' && (
         <PokerFullscreen
           tournament={gameTournament}
@@ -1147,7 +1137,6 @@ function App() {
         />
       )}
 
-      {/* КОЛЕСО */}
       {gameTournament && gameTournament.gameType === 'wheel' && (
         <div className="modal-backdrop" onClick={() => setGameId(null)}>
           <div className="modal-sheet game-sheet" onClick={(e) => e.stopPropagation()}>
@@ -1162,7 +1151,6 @@ function App() {
         </div>
       )}
 
-      {/* НИЖНЯЯ НАВИГАЦИЯ */}
       <nav className="bottom-nav">
         <button className={tab === 'home' ? 'active' : ''} onClick={() => setTab('home')}>Главная</button>
         <button className={tab === 'tournaments' ? 'active' : ''} onClick={() => setTab('tournaments')}>Турниры</button>

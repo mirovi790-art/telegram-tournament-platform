@@ -1,1 +1,0 @@
-# telegram-tournament-platform

@@ -336,7 +336,7 @@ const server = http.createServer(async (req, res) => {
         const capacity = tournamentCapacity(t, MAX_POKER_PLAYERS)
         const promotedIds = []
         while (t.participants.length < capacity && t.waitlist.length) {
-          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => isGameEnabled(db.settings, t.gameType) && !db.banned.includes(uid) })
+          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid), canPromote: (item) => isGameEnabled(db.settings, item.gameType) })
           if (!promotedId) break
           promotedIds.push(promotedId)
         }

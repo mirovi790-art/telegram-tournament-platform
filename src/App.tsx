@@ -912,7 +912,7 @@ function App() {
             {selectedTournament.gameType === 'durak' && selectedTournament.status === 'live' && (selectedTournament.joined || selectedTournament.canManage) && (
               <button className="green-btn" style={{ marginTop: 10 }} onClick={() => { setGameId(selectedTournament.id); setSelectedId(null) }}>🃏 Играть в Дурака</button>
             )}
-            {selectedTournament.gameType === 'wheel' && selectedTournament.status === 'live' && (
+            {selectedTournament.gameType === 'wheel' && selectedTournament.status === 'live' && (selectedTournament.joined || selectedTournament.canManage) && (
               <button className="green-btn" style={{ marginTop: 10 }} onClick={() => { setGameId(selectedTournament.id); setSelectedId(null) }}>🎡 Открыть колесо</button>
             )}
 

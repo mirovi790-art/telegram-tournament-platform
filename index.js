@@ -553,10 +553,16 @@ const server = http.createServer(async (req, res) => {
         t.joinRequests = (t.joinRequests || []).filter((r) => r.userId !== tid)
         if (t.gameType === 'poker' && t.status === 'live') {
           t.pokerStacks = t.pokerStacks || {}
-          if (t.gameState?.players?.[tid] && t.gameState.phase !== 'finished') forceFoldPlayer(t, tid, Date.now(), true)
-          else {
-            t.pokerStacks[tid] = 0
-            if (t.gameState?.players?.[tid]) t.gameState.players[tid].stack = 0
+          const tableStates = Array.isArray(t.pokerTables?.tables) ? t.pokerTables.tables : []
+          const singlePlayer = t.gameState?.players?.[tid]
+          const hasActiveHand = (singlePlayer && t.gameState.phase !== 'finished') ||
+            tableStates.some((table) => table.gameState?.players?.[tid] && table.gameState.phase !== 'finished')
+          if (hasActiveHand) forceFoldPlayer(t, tid, Date.now(), true)
+          t.pokerStacks[tid] = 0
+          if (singlePlayer) { singlePlayer.stack = 0; singlePlayer.folded = true }
+          for (const table of tableStates) {
+            const player = table.gameState?.players?.[tid]
+            if (player) { player.stack = 0; player.folded = true }
           }
         } else if (t.pokerStacks) delete t.pokerStacks[tid]
         logAudit(user.id, 'tournament.kick', { tournamentId: t.id, targetId: tid }); await commit('tournaments'); return sendJson(res, 200, { ok: true })
@@ -920,7 +926,35 @@ const server = http.createServer(async (req, res) => {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
         const tid = Number(decodeURIComponent(bm[1])); if (!tid) return sendJson(res, 400, { error: 'Неверный ID' }); if (tid === OWNER_ID) return sendJson(res, 400, { error: 'Владельца нельзя' })
         const b = await readJsonBody(req); const banned = !!b.banned
-        if (banned) { if (!db.banned.includes(tid)) db.banned.push(tid); db.globalAdmins = (db.globalAdmins || []).filter((id) => id !== tid); for (const tournament of db.tournaments) tournament.admins = (tournament.admins || []).filter((id) => id !== tid); logAudit(user.id, 'user.ban', { targetId: tid }) } else { db.banned = db.banned.filter((x) => x !== tid); logAudit(user.id, 'user.unban', { targetId: tid }) }
+        if (banned) {
+          if (!db.banned.includes(tid)) db.banned.push(tid)
+          db.globalAdmins = (db.globalAdmins || []).filter((id) => id !== tid)
+          for (const tournament of db.tournaments) {
+            tournament.admins = (tournament.admins || []).filter((id) => id !== tid)
+            if (tournament.gameType !== 'poker' || tournament.status !== 'live') continue
+            const tables = Array.isArray(tournament.pokerTables?.tables) ? tournament.pokerTables.tables : []
+            const inSingle = !!tournament.gameState?.players?.[tid]
+            const inMulti = tables.some((table) => !!table.gameState?.players?.[tid])
+            if (!inSingle && !inMulti) continue
+            const active = (inSingle && tournament.gameState.phase !== 'finished') ||
+              tables.some((table) => table.gameState?.players?.[tid] && table.gameState.phase !== 'finished')
+            if (active) forceFoldPlayer(tournament, tid, Date.now(), true)
+            tournament.pokerStacks = tournament.pokerStacks || {}
+            tournament.pokerStacks[tid] = 0
+            if (tournament.gameState?.players?.[tid]) {
+              tournament.gameState.players[tid].stack = 0
+              tournament.gameState.players[tid].folded = true
+            }
+            for (const table of tables) {
+              const player = table.gameState?.players?.[tid]
+              if (player) { player.stack = 0; player.folded = true }
+            }
+          }
+          logAudit(user.id, 'user.ban', { targetId: tid })
+        } else {
+          db.banned = db.banned.filter((x) => x !== tid)
+          logAudit(user.id, 'user.unban', { targetId: tid })
+        }
         await commit('users'); return sendJson(res, 200, { ok: true })
       }
       const mm = pathname.match(/^\/api\/owner\/users\/([^/]+)\/mute$/)

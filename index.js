@@ -11,6 +11,7 @@ import { startScheduledTournament } from './schedule.js'
 import { addToWaitlist, promoteFromWaitlist, removeFromWaitlist, tournamentCapacity } from './registration.js'
 import { normalizePlaceRewards, normalizeTournamentDescription, normalizeTournamentRules } from './tournament-config.js'
 import { archiveTournament, restoreTournament, permanentlyDeleteArchivedTournament } from './tournament-archive.js'
+import { buildOwnerStatistics } from './owner-stats.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { createWheelGame, getWheelPublicState, getWheelStandings, spinWheel } from './wheel-engine.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
@@ -612,6 +613,10 @@ const server = http.createServer(async (req, res) => {
         }
         commit('admins')
         return sendJson(res, 200, { ok: true, globalAdmins: db.globalAdmins })
+      }
+      if (pathname === '/api/owner/stats' && req.method === 'GET') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
+        return sendJson(res, 200, { statistics: buildOwnerStatistics(db) })
       }
       if (pathname === '/api/owner/archive' && req.method === 'GET') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })

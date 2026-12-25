@@ -23,3 +23,8 @@ test('only owner and appointed global administrators can create tournaments', ()
   assert.equal(canCreateTournament(3, context.ownerId, context.globalAdmins), false)
   assert.equal(canCreateTournament(4, context.ownerId, context.globalAdmins), false)
 })
+
+test('archived tournaments do not grant scoped administrator roles', () => {
+  const archivedContext = { ...context, tournaments: [{ id: 'old', admins: [77], archivedAt: '2026-12-25T12:00:00.000Z' }] }
+  assert.equal(getUserRole(77, archivedContext), 'participant')
+})

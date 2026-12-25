@@ -63,3 +63,10 @@ test('keeps scheduled wheel open when fewer than two players have joined', () =>
   assert.equal(startScheduledTournament(tournament, { now: Date.parse('2026-12-25T10:00:00.000Z') }), false)
   assert.equal(tournament.status, 'scheduled')
 })
+
+test('archived scheduled tournaments do not auto-start', () => {
+  const tournament = pokerTournament({ archivedAt: '2026-12-25T12:00:00.000Z' })
+  assert.equal(startScheduledTournament(tournament, { now: Date.parse('2026-12-25T11:00:00.000Z') }), false)
+  assert.equal(tournament.status, 'scheduled')
+  assert.equal(tournament.gameState, undefined)
+})

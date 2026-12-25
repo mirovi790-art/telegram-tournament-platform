@@ -3,7 +3,7 @@ export function getUserRole(userId, { ownerId, banned = [], globalAdmins = [], t
   if (id === Number(ownerId)) return 'owner'
   if (banned.includes(id)) return 'banned'
   if (globalAdmins.includes(id)) return 'admin'
-  if (tournaments.some((t) => Array.isArray(t.admins) && t.admins.includes(id))) return 'tournament_admin'
+  if (tournaments.some((t) => !t.archivedAt && Array.isArray(t.admins) && t.admins.includes(id))) return 'tournament_admin'
   return 'participant'
 }
 

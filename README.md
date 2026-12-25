@@ -38,6 +38,8 @@ npm start
 Переменные окружения:
 - `BOT_TOKEN` — токен Telegram-бота.
 - `WEBAPP_URL` — публичный HTTPS-адрес Mini App (необязательно, есть значение по умолчанию).
+- `DATABASE_URL` — необязательная строка подключения к PostgreSQL; без неё используется `data.json`.
+- `DATABASE_SSL=true` — включите, только если провайдер PostgreSQL требует TLS.
 
 Не сохраняйте токен в исходниках, GitHub, README или Dockerfile. Локально используйте приватный файл `.env`; на BotHost — переменные окружения.
 

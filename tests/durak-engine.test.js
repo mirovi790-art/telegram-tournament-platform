@@ -42,7 +42,7 @@ test('allows rank-matched throw-ins and lets defender take the cards', () => {
   const game = createDurakGame([11, 22], { randomInt: () => 0 })
   const attacker = game.players[game.attackerIndex]
   const defender = game.players[game.defenderIndex]
-  attacker.hand = [{ id: '6♠', rank: '6', suit: '♠' }, { id: '6♥', rank: '6', suit: '♥' }]
+  attacker.hand = [{ id: '6♠', rank: '6', suit: '♠' }, { id: '6♥', rank: '6', suit: '♥' }, { id: '8♦', rank: '8', suit: '♦' }]
   defender.hand = [{ id: '7♠', rank: '7', suit: '♠' }, { id: '8♥', rank: '8', suit: '♥' }]
   game.deck = []
   game.table = []
@@ -56,7 +56,7 @@ test('allows rank-matched throw-ins and lets defender take the cards', () => {
   playDurakCard(game, attacker.id, '6♥')
   assert.equal(game.phase, 'defend')
   takeDurakCards(game, defender.id)
-  assert.equal(defender.hand.length, 5)
+  assert.equal(defender.hand.length, 4)
   assert.equal(game.phase, 'attack')
 })
 

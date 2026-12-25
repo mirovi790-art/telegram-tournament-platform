@@ -196,13 +196,9 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/tournaments' && req.method === 'GET') {
         const list = db.tournaments
           .filter((t) => {
-            const isTournamentManager = user.id === OWNER_ID || t.createdBy === user.id || (Array.isArray(t.admins) && t.admins.includes(user.id))
-            const isParticipant = Array.isArray(t.participants) && t.participants.includes(user.id)
-            const hasPendingRequest = Array.isArray(t.joinRequests) && t.joinRequests.some((request) => request.userId === user.id)
-            const canSeePrivate = isTournamentManager || isParticipant || hasPendingRequest
-            const canSeeDraft = isTournamentManager
-            // Global role "admin" must not grant access to every private tournament or draft.
-            return (t.visibility !== 'private' || canSeePrivate) && (t.status !== 'draft' || canSeeDraft)
+            const canManage = user.id === OWNER_ID || t.createdBy === user.id || (Array.isArray(t.admins) && t.admins.includes(user.id))
+            // A global tournament-admin role must not expose every private tournament.
+            return canViewTournament(t, user.id, OWNER_ID) && (t.status !== 'draft' || canManage)
           })
           .map((t) => enrichTournament(t, user.id))
         return sendJson(res, 200, { tournaments: list })

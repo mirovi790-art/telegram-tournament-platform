@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
 import { canViewTournament } from './security.js'
 import { canCreateTournament, getUserRole } from './roles.js'
+import { startScheduledTournament } from './schedule.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
 
@@ -127,6 +128,20 @@ setInterval(() => {
   let changed = false
   const now = Date.now()
   for (const tournament of db.tournaments) {
+    if (tournament.status === 'scheduled') {
+      try {
+        if (startScheduledTournament(tournament, { now, userExists: (pid) => !!db.users[pid] })) {
+          logAudit(tournament.createdBy || OWNER_ID, 'tournament.auto_start', { tournamentId: tournament.id, gameType: tournament.gameType, status: tournament.status })
+          changed = true
+          if (tournament.status === 'live') continue
+        }
+      } catch (error) {
+        console.error(`Не удалось автоматически запустить турнир ${tournament.id}:`, error)
+        tournament.status = 'open'
+        logAudit(tournament.createdBy || OWNER_ID, 'tournament.auto_start_failed', { tournamentId: tournament.id })
+        changed = true
+      }
+    }
     if (tournament.gameType === 'poker' && tournament.status === 'live') {
       try {
         if (maybeAutoStartPoker(tournament, (pid) => !!db.users[pid], OWNER_ID, now, userInfo)) {
@@ -152,7 +167,7 @@ setInterval(() => {
       }
     }
   }
-  if (changed) commit('poker')
+  if (changed) commit('tournaments')
 }, 1000)
 
 function sendJson(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)) }

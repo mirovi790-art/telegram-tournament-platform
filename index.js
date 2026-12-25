@@ -193,7 +193,17 @@ const server = http.createServer(async (req, res) => {
         const id = decodeURIComponent(adm[1]); db.announcements = db.announcements.filter((a) => a.id !== id); logAudit(user.id, 'announcement.delete', { id }); commit('announcements'); return sendJson(res, 200, { ok: true })
       }
       if (pathname === '/api/tournaments' && req.method === 'GET') {
-        const list = db.tournaments.filter((t) => (role === 'owner' || role === 'admin' ? true : t.status !== 'draft')).map((t) => enrichTournament(t, user.id))
+        const list = db.tournaments
+          .filter((t) => {
+            const isTournamentManager = user.id === OWNER_ID || t.createdBy === user.id || (Array.isArray(t.admins) && t.admins.includes(user.id))
+            const isParticipant = Array.isArray(t.participants) && t.participants.includes(user.id)
+            const hasPendingRequest = Array.isArray(t.joinRequests) && t.joinRequests.some((request) => request.userId === user.id)
+            const canSeePrivate = isTournamentManager || isParticipant || hasPendingRequest
+            const canSeeDraft = isTournamentManager
+            // Global role "admin" must not grant access to every private tournament or draft.
+            return (t.visibility !== 'private' || canSeePrivate) && (t.status !== 'draft' || canSeeDraft)
+          })
+          .map((t) => enrichTournament(t, user.id))
         return sendJson(res, 200, { tournaments: list })
       }
       if (pathname === '/api/tournaments' && req.method === 'POST') {

@@ -132,6 +132,9 @@ function createBackupFile() {
   const target = path.join(BACKUP_DIR, id)
   const temporary = path.join(BACKUP_DIR, `.${id}.${process.pid}.tmp`)
   const contents = serializeBackup(db)
+  if (Buffer.byteLength(contents, 'utf8') > 100 * 1024 * 1024) {
+    throw new Error('Резервная копия превышает допустимый размер 100 МБ')
+  }
   try {
     fs.writeFileSync(temporary, contents, { encoding: 'utf8', flag: 'wx' })
     fs.renameSync(temporary, target)
@@ -311,6 +314,11 @@ setInterval(async () => {
 function sendMutationError(res, error, fallback) {
   const conflict = error?.code === 'STATE_REVISION_CONFLICT'
   return sendJson(res, conflict ? 409 : 400, { error: conflict ? error.message : (error?.message || fallback) })
+}
+function sendBackupError(res, error, fallback) {
+  if (error?.code === 'STATE_REVISION_CONFLICT') return sendJson(res, 409, { error: error.message })
+  const invalidBackup = error instanceof TypeError || /checksum|unsupported backup|backup file|backup state|backup users|backup tournaments/i.test(String(error?.message || ''))
+  return sendJson(res, invalidBackup ? 400 : 500, { error: invalidBackup ? error.message : fallback })
 }
 function sendJson(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)) }
 function readJsonBody(req) { return new Promise((res, rej) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 1_000_000) rej(new Error('Body too large')) }); req.on('end', () => { try { res(b ? JSON.parse(b) : {}) } catch { rej(new Error('Invalid JSON')) } }); req.on('error', rej) }) }
@@ -763,7 +771,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 201, { ok: true, backup, backups: listBackupFiles() })
         } catch (error) {
           console.error('Ошибка создания резервной копии:', error)
-          return sendMutationError(res, error, 'Не удалось создать резервную копию')
+          return sendBackupError(res, error, 'Не удалось создать резервную копию')
         }
       }
       const backupRestoreMatch = pathname.match(/^\/api\/owner\/backups\/([^/]+)\/restore$/)
@@ -780,13 +788,23 @@ const server = http.createServer(async (req, res) => {
           const restoredDb = normalizeRestoredDatabase(restored.state)
           const currentOwner = db.users[user.id]
           if (currentOwner && !restoredDb.users[user.id]) restoredDb.users[user.id] = currentOwner
+          const safetyBackup = createBackupFile()
           db = restoredDb
-          logAudit(user.id, 'backup.restore', { backupId: id, backupCreatedAt: restored.createdAt })
+          logAudit(user.id, 'backup.restore', {
+            backupId: id,
+            backupCreatedAt: restored.createdAt,
+            safetyBackupId: safetyBackup.id
+          })
           await commit('restore')
-          return sendJson(res, 200, { ok: true, restoredBackup: id, restoredAt: restored.createdAt })
+          return sendJson(res, 200, {
+            ok: true,
+            restoredBackup: id,
+            restoredAt: restored.createdAt,
+            safetyBackup
+          })
         } catch (error) {
           console.error('Ошибка восстановления резервной копии:', error)
-          return sendMutationError(res, error, 'Не удалось восстановить резервную копию')
+          return sendBackupError(res, error, 'Не удалось восстановить резервную копию')
         }
       }
       if (pathname === '/api/owner/game-settings' && req.method === 'GET') {

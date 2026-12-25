@@ -38,11 +38,11 @@ interface OwnerStatistics {
 }
 interface AuditEntry { id: string; actorId: number; action: string; details: Record<string, any>; createdAt: string }
 interface LobbyLeaderboardEntry extends ParticipantInfo { stack: number; status: 'active' | 'folded' | 'eliminated' }
-interface LobbyTable { id: string; name: string; status: string; playersCount: number; maxSeats: number; smallBlind: number; bigBlind: number }
-interface LobbyData { tournament: Tournament; tables: LobbyTable[]; leaderboard: LobbyLeaderboardEntry[]; pokerConfig: { startingStack: number; smallBlind: number; bigBlind: number }; activeHand: { handNumber: number; phase: string; pot: number; currentPlayerId: number | null } | null; remainingWithChips: number }
+interface LobbyTable { id: string; name: string; status: string; playersCount: number; maxSeats: number; smallBlind: number; bigBlind: number; finalTable?: boolean }
+interface LobbyData { tournament: Tournament; tables: LobbyTable[]; tableId?: string | null; tableName?: string | null; leaderboard: LobbyLeaderboardEntry[]; pokerConfig: { startingStack: number; smallBlind: number; bigBlind: number }; activeHand: { handNumber: number; phase: string; pot: number; currentPlayerId: number | null } | null; remainingWithChips: number }
 interface LastAction { type: 'check' | 'call' | 'raise' | 'fold'; amount?: number; allIn?: boolean }
 interface PokerPlayer extends ParticipantInfo { stack: number; bet: number; folded: boolean; cards: string[] | null; allIn?: boolean; isCurrent: boolean; isDealer: boolean; isSB: boolean; isBB: boolean; lastAction?: LastAction | null; canRaise?: boolean }
-interface PokerState { phase: string; communityCards: string[]; pot: number; currentBet: number; minRaiseTo?: number; currentPlayerId: number | null; turnStartedAt: number; turnLimitMs: number; smallBlind: number; bigBlind: number; winners: number[]; winAmounts: Record<string, number>; handNames: Record<string, string>; handNumber: number; finishedAt: number | null; myCards: string[]; myTurn: boolean; myFolded: boolean; myAllIn?: boolean; myBet?: number; remainingWithChips?: number; totalParticipants?: number; players: PokerPlayer[] }
+interface PokerState { phase: string; communityCards: string[]; pot: number; currentBet: number; minRaiseTo?: number; tableId?: string; tableName?: string; tableIndex?: number; tableCount?: number; finalTable?: boolean; currentPlayerId: number | null; turnStartedAt: number; turnLimitMs: number; smallBlind: number; bigBlind: number; winners: number[]; winAmounts: Record<string, number>; handNames: Record<string, string>; handNumber: number; finishedAt: number | null; myCards: string[]; myTurn: boolean; myFolded: boolean; myAllIn?: boolean; myBet?: number; remainingWithChips?: number; totalParticipants?: number; players: PokerPlayer[] }
 interface DurakCard { id: string; rank: string; suit: string }
 interface DurakState {
   gameType: 'durak'; phase: 'attack' | 'defend' | 'throw' | 'finished'; currentPlayerId: number | null
@@ -60,7 +60,7 @@ interface WheelState {
 }
 interface ConfirmState { open: boolean; title: string; message: string; onConfirm: () => void | Promise<void> }
 
-const APP_VERSION = 'v16'
+const APP_VERSION = 'v17'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо фортуны', poker: 'Texas Hold’em', durak: 'Дурак' }
 const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.archive': 'Турнир перемещён в архив', 'tournament.restore': 'Турнир восстановлен', 'tournament.delete_permanent': 'Турнир удалён навсегда', 'game.availability': 'Изменена доступность игрового режима', 'backup.create': 'Создана резервная копия', 'backup.restore': 'Восстановлены данные из резервной копии', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически', 'tournament.waitlist.join': 'Вход в очередь ожидания', 'tournament.waitlist.already': 'Повторный запрос очереди', 'tournament.waitlist.leave': 'Выход из очереди', 'tournament.waitlist.promote': 'Игрок приглашён из очереди' }
@@ -135,16 +135,11 @@ function seatPosV7(idx: number, total: number): { left: string; top: string } {
   }
   if (total <= 0) return { left: '50%', top: '7%' }
   if (total <= 5) return positions[total][idx] || positions[total][0]
-  const fullTable = [
-    { left: '50%', top: '6%' },
-    { left: '15%', top: '22%' },
-    { left: '85%', top: '22%' },
-    { left: '12%', top: '49%' },
-    { left: '88%', top: '49%' },
-    { left: '23%', top: '76%' },
-    { left: '77%', top: '76%' },
-  ]
-  return fullTable[idx % fullTable.length]
+  const angle = -Math.PI / 2 + (Math.PI * 2 * idx) / total
+  return {
+    left: `${50 + 34 * Math.cos(angle)}%`,
+    top: `${50 + 36 * Math.sin(angle)}%`,
+  }
 }
 
 function PokerFullscreen({ tournament, pokerState, myId, tick, canModerate, onExit, onAction, onKick, onBan, onMute, onError }: {
@@ -203,8 +198,8 @@ function PokerFullscreen({ tournament, pokerState, myId, tick, canModerate, onEx
 
           <div className="poker-center-v7">
             <div className="pc-title">{tournament.title}</div>
-            <div className="pc-table">Стол #1</div>
-            <div className="pc-playing">В игре: {remChips} из {totalP}</div>
+            <div className="pc-table">{pokerState?.tableName || 'Стол №1'}</div>
+            <div className="pc-playing">{(pokerState?.tableCount || 1) > 1 ? `Стол ${(pokerState?.tableIndex ?? 0) + 1} из ${pokerState?.tableCount} · ` : ''}В игре: {remChips} из {totalP}</div>
           </div>
 
           {!pokerState && (
@@ -817,7 +812,7 @@ function App() {
                   <label>Малый блайнд<input type="number" min="1" max="999999" value={newSmallBlind} onChange={(e) => setNewSmallBlind(Number(e.target.value))} /></label>
                 </div>
                 <label>Большой блайнд<input type="number" min="2" max="1000000" value={newBigBlind} onChange={(e) => setNewBigBlind(Number(e.target.value))} /></label>
-                <p className="hint">Формат: Texas Hold’em. В текущей версии один стол рассчитан максимум на 8 игроков.</p>
+                <p className="hint">Texas Hold’em до 100 участников. За одним столом — не более 8 игроков; по ходу турнира столы балансируются автоматически.</p>
               </div>}
               <label>Описание<textarea value={newDesc} onChange={(e) => setNewDesc(e.target.value)} rows={2} maxLength={2000} /></label>
               <label>Правила участия<textarea value={newRules} onChange={(e) => setNewRules(e.target.value)} rows={3} maxLength={5000} placeholder="Условия участия, дисциплина, порядок завершения..." /></label>
@@ -1100,7 +1095,7 @@ function App() {
                         <div className="game-type-v7">Без лимита Холдем</div>
                         <div className="stats-row-v7">
                           <div className="stat-box-v7"><div className="stat-label-v7">Зарегистрировано</div><div className="stat-value-v7">{lt.participantsCount ?? 0}</div></div>
-                          <div className="stat-box-v7"><div className="stat-label-v7">Макс. игроков</div><div className="stat-value-v7">{lt.maxPlayers || (lt.gameType === 'poker' ? 8 : 50)}</div></div>
+                          <div className="stat-box-v7"><div className="stat-label-v7">Макс. игроков</div><div className="stat-value-v7">{lt.maxPlayers || (lt.gameType === 'poker' ? 100 : 50)}</div></div>
                         </div>
                         <div className="host-box-v7"><div className="host-label-v7">Хост</div><div className="host-name-v7">{lt.creatorInfo?.firstName || 'Владелец'}</div></div>
                         {me?.authenticated && me.role !== 'banned' && lt.waitlisted && (
@@ -1137,6 +1132,30 @@ function App() {
                         )}
                       </div>
                     </div>
+
+                    {isLive && lobbyData.tables.length > 0 && (
+                      <div className="lobby-sec-v7">
+                        <div className="lobby-sec-title-v7"><span className="sec-trophy">♠</span>Игровые столы · {lobbyData.tables.length}</div>
+                        <div className="lobby-sec-body-v7">
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                            {lobbyData.tables.map((table) => {
+                              const mine = table.id === lobbyData.tableId
+                              const status = table.finalTable ? 'Финальный стол' : table.status === 'hand_in_progress' ? 'Идёт раздача' : 'Ожидание'
+                              return (
+                                <div key={table.id} style={{ padding: 10, borderRadius: 12, background: mine ? '#1D684D' : '#34234F', border: mine ? '1px solid #72D6A4' : '1px solid #6B4E91', minWidth: 0 }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
+                                    <strong style={{ color: '#fff', fontSize: 12 }}>{table.name}</strong>
+                                    {mine && <span style={{ color: '#C8FFE0', fontSize: 10, fontWeight: 800 }}>ВАШ СТОЛ</span>}
+                                  </div>
+                                  <div style={{ color: '#E1D6EF', fontSize: 11, marginTop: 5 }}>Игроки: {table.playersCount}/{table.maxSeats}</div>
+                                  <div style={{ color: table.finalTable ? '#FFE09A' : '#B8A5D0', fontSize: 10, marginTop: 3 }}>{status}</div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="lobby-sec-v7">
                       <div className="lobby-sec-title-v7"><span className="sec-trophy">🏆</span>Топ 20 турниров</div>

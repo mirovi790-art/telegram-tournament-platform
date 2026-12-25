@@ -1,4 +1,4 @@
-export function tournamentCapacity(tournament, pokerMax = 8) {
+export function tournamentCapacity(tournament, pokerMax = 100) {
   return tournament.gameType === 'poker' ? pokerMax : Math.max(1, Number(tournament.maxPlayers) || 50)
 }
 
@@ -19,7 +19,7 @@ export function removeFromWaitlist(tournament, userId) {
   return before !== tournament.waitlist.length
 }
 
-export function promoteFromWaitlist(tournament, { pokerMax = 8, eligible = () => true, canPromote = () => true } = {}) {
+export function promoteFromWaitlist(tournament, { pokerMax = 100, eligible = () => true, canPromote = () => true } = {}) {
   if (!tournament || !['open', 'scheduled'].includes(tournament.status) || tournament.visibility === 'private' || !canPromote(tournament)) return null
   tournament.waitlist = Array.isArray(tournament.waitlist) ? tournament.waitlist : []
   tournament.participants = Array.isArray(tournament.participants) ? tournament.participants : []

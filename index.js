@@ -17,7 +17,7 @@ import { createBackupId, isValidBackupId, parseBackup, selectBackupIds, serializ
 import { defaultPlatformSettings, normalizePlatformSettings, updateGameAvailability, isGameEnabled } from './platform-settings.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { createWheelGame, getWheelPublicState, getWheelStandings, spinWheel } from './wheel-engine.js'
-import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
+import { MAX_POKER_PLAYERS, MAX_POKER_TOURNAMENT_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, getPokerTableForPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerTournament, updateStacksFromGame } from './poker-engine.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -39,7 +39,7 @@ loadLocalEnv()
 
 const OWNER_ID = 7883953756
 const OWNER_USERNAME = 'Dimo0nchik'
-const WEBAPP_URL = process.env.WEBAPP_URL || 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=16'
+const WEBAPP_URL = process.env.WEBAPP_URL || 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=17'
 const BOT_TOKEN = String(process.env.BOT_TOKEN || '').trim()
 const TURN_TIME_MS = 60_000
 if (!BOT_TOKEN) {
@@ -242,7 +242,7 @@ function enrichTournament(t, vid) {
     ...standing,
     prize: prizes.find((item) => Number(item.place) === Number(standing.place))?.reward || null
   })) : null
-  return { ...t, gameEnabled: isGameEnabled(db.settings, t.gameType), prizes, maxPlayers: t.gameType === 'poker' ? (t.pokerConfig?.maxPlayers || MAX_POKER_PLAYERS) : (t.maxPlayers || 50), joinRequests: undefined, waitlist: undefined, gameState: undefined, pokerStacks: undefined, participantsCount: t.participants.length, participantsInfo: t.participants.map(userInfo), adminsInfo: (t.admins || []).map(userInfo), creatorInfo: userInfo(t.createdBy), joinRequestsCount: jr.length, joinRequestsInfo: cm ? jr.map((r) => ({ ...userInfo(r.userId), createdAt: r.createdAt })) : undefined, waitlistCount: wl.length, waitlistInfo: cm ? wl.map((entry) => ({ ...userInfo(entry.userId), createdAt: entry.createdAt })) : undefined, waitlisted: myWaitIndex >= 0, waitlistPosition: myWaitIndex >= 0 ? myWaitIndex + 1 : null, myRequestStatus: mr ? 'pending' : null, joined: t.participants.includes(vid), canManage: cm, isCreator: t.createdBy === vid, finalStandings }
+  return { ...t, pokerTables: undefined, gameEnabled: isGameEnabled(db.settings, t.gameType), prizes, maxPlayers: t.gameType === 'poker' ? (t.pokerConfig?.maxPlayers || MAX_POKER_TOURNAMENT_PLAYERS) : (t.maxPlayers || 50), joinRequests: undefined, waitlist: undefined, gameState: undefined, pokerStacks: undefined, participantsCount: t.participants.length, participantsInfo: t.participants.map(userInfo), adminsInfo: (t.admins || []).map(userInfo), creatorInfo: userInfo(t.createdBy), joinRequestsCount: jr.length, joinRequestsInfo: cm ? jr.map((r) => ({ ...userInfo(r.userId), createdAt: r.createdAt })) : undefined, waitlistCount: wl.length, waitlistInfo: cm ? wl.map((entry) => ({ ...userInfo(entry.userId), createdAt: entry.createdAt })) : undefined, waitlisted: myWaitIndex >= 0, waitlistPosition: myWaitIndex >= 0 ? myWaitIndex + 1 : null, myRequestStatus: mr ? 'pending' : null, joined: t.participants.includes(vid), canManage: cm, isCreator: t.createdBy === vid, finalStandings }
 }
 function resolveUserQuery(rq) {
   const q = String(rq || '').trim(); if (!q) return null
@@ -264,7 +264,7 @@ setInterval(async () => {
     if (tournament.archivedAt) continue
     if (tournament.status === 'scheduled') {
       try {
-        if (startScheduledTournament(tournament, { now, userExists: (pid) => !!db.users[pid], enabledGames: db.settings?.enabledGames })) {
+        if (startScheduledTournament(tournament, { now, userExists: (pid) => !!db.users[pid] && !db.banned.includes(Number(pid)), enabledGames: db.settings?.enabledGames })) {
           logAudit(tournament.createdBy || OWNER_ID, 'tournament.auto_start', { tournamentId: tournament.id, gameType: tournament.gameType, status: tournament.status })
           changed = true
           if (tournament.status === 'live') continue
@@ -278,7 +278,7 @@ setInterval(async () => {
     }
     if (tournament.gameType === 'poker' && tournament.status === 'live') {
       try {
-        if (maybeAutoStartPoker(tournament, (pid) => !!db.users[pid], OWNER_ID, now, userInfo)) {
+        if (maybeAutoStartPoker(tournament, (pid) => !!db.users[pid] && !db.banned.includes(Number(pid)), OWNER_ID, now, userInfo)) {
           changed = true
           continue
         }
@@ -287,18 +287,22 @@ setInterval(async () => {
       }
     }
     if (tournament.gameType !== 'poker') continue
-    const game = tournament.gameState
-    if (!game || game.phase === 'finished' || !game.currentPlayerId) continue
-    if (now - Number(game.turnStartedAt || now) > TURN_TIME_MS) {
-      try {
-        const player = game.players[game.currentPlayerId]
-        if (player && !player.folded && !player.allIn) {
-          const toCall = Math.max(0, game.currentBet - player.bet)
-          applyPokerAction(tournament, Number(game.currentPlayerId), toCall === 0 ? 'check' : 'fold', undefined, now)
-          changed = true
+    const games = Array.isArray(tournament.pokerTables?.tables)
+      ? tournament.pokerTables.tables.map((table) => table.gameState).filter(Boolean)
+      : [tournament.gameState].filter(Boolean)
+    for (const game of games) {
+      if (game.phase === 'finished' || !game.currentPlayerId) continue
+      if (now - Number(game.turnStartedAt || now) > TURN_TIME_MS) {
+        try {
+          const player = game.players[game.currentPlayerId]
+          if (player && !player.folded && !player.allIn) {
+            const toCall = Math.max(0, game.currentBet - player.bet)
+            applyPokerAction(tournament, Number(game.currentPlayerId), toCall === 0 ? 'check' : 'fold', undefined, now)
+            changed = true
+          }
+        } catch (error) {
+          console.error(`Не удалось обработать таймаут хода в турнире ${tournament.id}:`, error)
         }
-      } catch (error) {
-        console.error(`Не удалось обработать таймаут хода в турнире ${tournament.id}:`, error)
       }
     }
   }
@@ -389,12 +393,12 @@ const server = http.createServer(async (req, res) => {
           startingStack: rawPokerConfig.startingStack == null ? 1000 : Number(rawPokerConfig.startingStack),
           smallBlind: rawPokerConfig.smallBlind == null ? 10 : Number(rawPokerConfig.smallBlind),
           bigBlind: rawPokerConfig.bigBlind == null ? 20 : Number(rawPokerConfig.bigBlind),
-          maxPlayers: MAX_POKER_PLAYERS
+          maxPlayers: MAX_POKER_TOURNAMENT_PLAYERS
         }
         if (gt === 'poker' && (!Number.isSafeInteger(pokerConfig.startingStack) || pokerConfig.startingStack < 1 || pokerConfig.startingStack > 1000000 || !Number.isSafeInteger(pokerConfig.smallBlind) || pokerConfig.smallBlind < 1 || pokerConfig.smallBlind > 1000000 || !Number.isSafeInteger(pokerConfig.bigBlind) || pokerConfig.bigBlind < 2 || pokerConfig.bigBlind > 1000000 || pokerConfig.smallBlind >= pokerConfig.bigBlind)) {
           return sendJson(res, 400, { error: 'Проверьте стек и блайнды: все значения должны быть целыми положительными числами, малый блайнд меньше большого' })
         }
-        const t = { id: crypto.randomUUID(), title, description, rules, prizes, gameType: gt, status: parsedStart.getTime() > Date.now() ? 'scheduled' : 'open', visibility: vis, joinRequests: [], startAt: parsedStart.toISOString(), endAt: null, createdBy: user.id, admins: [], participants: [], createdAt: new Date().toISOString(), maxPlayers: gt === 'poker' ? MAX_POKER_PLAYERS : gt === 'durak' ? 6 : 50, pokerConfig, pokerStacks: null, gameState: null, finalStandings: null }
+        const t = { id: crypto.randomUUID(), title, description, rules, prizes, gameType: gt, status: parsedStart.getTime() > Date.now() ? 'scheduled' : 'open', visibility: vis, joinRequests: [], startAt: parsedStart.toISOString(), endAt: null, createdBy: user.id, admins: [], participants: [], createdAt: new Date().toISOString(), maxPlayers: gt === 'poker' ? MAX_POKER_TOURNAMENT_PLAYERS : gt === 'durak' ? 6 : 50, pokerConfig, pokerStacks: null, gameState: null, finalStandings: null }
         db.tournaments.unshift(t); logAudit(user.id, 'tournament.create', { tournamentId: t.id, title }); await commit('tournaments'); return sendJson(res, 201, { tournament: enrichTournament(t, user.id) })
       }
       const stm = pathname.match(/^\/api\/tournaments\/([^/]+)\/status$/)
@@ -422,18 +426,19 @@ const server = http.createServer(async (req, res) => {
           if (t.gameType === 'poker') {
             normalizePokerConfig(t)
             if (t.participants.length < 2) return sendJson(res, 400, { error: 'Для запуска покера нужно минимум 2 участника' })
-            if (t.participants.length > MAX_POKER_PLAYERS) return sendJson(res, 400, { error: `За одним столом может быть не более ${MAX_POKER_PLAYERS} игроков` })
+            if (t.participants.length > MAX_POKER_TOURNAMENT_PLAYERS) return sendJson(res, 400, { error: `В турнире может быть не более ${MAX_POKER_TOURNAMENT_PLAYERS} игроков` })
             try {
               initializePokerStacks(t)
-              startPokerHand(t, (pid) => !!db.users[pid])
+              startPokerTournament(t, (pid) => !!db.users[pid] && !db.banned.includes(Number(pid)))
             } catch (error) { return sendJson(res, 400, { error: error.message || 'Не удалось начать раздачу' }) }
           }
           t.status = 'live'
         } else if (b.status === 'finished') {
           if ((t.gameType === 'durak' || t.gameType === 'wheel') && t.status === 'live' && t.gameState?.phase !== 'finished') return sendJson(res, 400, { error: 'Игра ещё не завершена. Используйте отмену турнира для досрочной остановки.' })
           if (t.gameType === 'poker') {
-            if (!t.gameState || !Number(t.gameState.handNumber)) return sendJson(res, 400, { error: 'Турнир ещё не начался. Для остановки используйте отмену.' })
-            if (t.gameState.phase !== 'finished') {
+            const pokerGames = Array.isArray(t.pokerTables?.tables) ? t.pokerTables.tables.map((table) => table.gameState).filter(Boolean) : [t.gameState].filter(Boolean)
+            if (!pokerGames.some((game) => Number(game.handNumber))) return sendJson(res, 400, { error: 'Турнир ещё не начался. Для остановки используйте отмену.' })
+            if (pokerGames.some((game) => game.phase !== 'finished')) {
               t.finishRequested = true
               logAudit(user.id, 'tournament.finish_requested', { tournamentId: t.id })
               await commit('tournaments')
@@ -471,10 +476,10 @@ const server = http.createServer(async (req, res) => {
         const cm = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (t.visibility === 'private' && !cm) return sendJson(res, 403, { error: 'Закрытый турнир. Подайте заявку.' })
         t.waitlist = Array.isArray(t.waitlist) ? t.waitlist : []
-        const capacity = tournamentCapacity(t, MAX_POKER_PLAYERS)
+        const capacity = tournamentCapacity(t, MAX_POKER_TOURNAMENT_PLAYERS)
         const promotedIds = []
         while (t.participants.length < capacity && t.waitlist.length) {
-          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid), canPromote: (item) => isGameEnabled(db.settings, item.gameType) })
+          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_TOURNAMENT_PLAYERS, eligible: (uid) => !db.banned.includes(uid), canPromote: (item) => isGameEnabled(db.settings, item.gameType) })
           if (!promotedId) break
           promotedIds.push(promotedId)
         }
@@ -506,7 +511,7 @@ const server = http.createServer(async (req, res) => {
         if (t.participants.includes(user.id)) return sendJson(res, 400, { error: 'Вы уже участник' })
         t.joinRequests = t.joinRequests || []
         if (t.joinRequests.some((r) => r.userId === user.id)) return sendJson(res, 400, { error: 'Заявка уже отправлена' })
-        const maxPlayers = t.gameType === 'poker' ? MAX_POKER_PLAYERS : Number(t.maxPlayers) || 50
+        const maxPlayers = t.gameType === 'poker' ? MAX_POKER_TOURNAMENT_PLAYERS : Number(t.maxPlayers) || 50
         if (t.participants.length + t.joinRequests.length >= maxPlayers) return sendJson(res, 400, { error: 'Свободных мест больше нет' })
         t.joinRequests.push({ userId: user.id, createdAt: new Date().toISOString() }); logAudit(user.id, 'tournament.apply', { tournamentId: t.id }); await commit('tournaments'); return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
@@ -517,7 +522,7 @@ const server = http.createServer(async (req, res) => {
         const cm = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (!cm) return sendJson(res, 403, { error: 'Нет прав' })
         if (t.status !== 'open' && t.status !== 'scheduled') return sendJson(res, 400, { error: 'Регистрация уже закрыта' })
-        const maxPlayers = t.gameType === 'poker' ? MAX_POKER_PLAYERS : Number(t.maxPlayers) || 50
+        const maxPlayers = t.gameType === 'poker' ? MAX_POKER_TOURNAMENT_PLAYERS : Number(t.maxPlayers) || 50
         if (act === 'approve' && !isGameEnabled(db.settings, t.gameType)) return sendJson(res, 400, { error: 'Регистрация в этот игровой режим временно отключена' })
         if (act === 'approve' && !t.participants.includes(tid) && t.participants.length >= maxPlayers) return sendJson(res, 400, { error: 'Нет свободных мест' })
         t.joinRequests = (t.joinRequests || []).filter((r) => r.userId !== tid)
@@ -536,7 +541,7 @@ const server = http.createServer(async (req, res) => {
           const wasParticipant = t.participants.includes(tid)
           t.participants = t.participants.filter((uid) => uid !== tid)
           if (wasParticipant) {
-            const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
+            const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_TOURNAMENT_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
             if (promotedId) {
               logAudit(user.id, 'tournament.waitlist.promote', { tournamentId: t.id, targetId: promotedId })
               void bot.api.sendMessage(promotedId, `Освободилось место в турнире «${t.title}». Вы автоматически зарегистрированы.`).catch(() => {})
@@ -548,10 +553,16 @@ const server = http.createServer(async (req, res) => {
         t.joinRequests = (t.joinRequests || []).filter((r) => r.userId !== tid)
         if (t.gameType === 'poker' && t.status === 'live') {
           t.pokerStacks = t.pokerStacks || {}
-          if (t.gameState?.players?.[tid] && t.gameState.phase !== 'finished') forceFoldPlayer(t, tid, Date.now(), true)
-          else {
-            t.pokerStacks[tid] = 0
-            if (t.gameState?.players?.[tid]) t.gameState.players[tid].stack = 0
+          const tableStates = Array.isArray(t.pokerTables?.tables) ? t.pokerTables.tables : []
+          const singlePlayer = t.gameState?.players?.[tid]
+          const hasActiveHand = (singlePlayer && t.gameState.phase !== 'finished') ||
+            tableStates.some((table) => table.gameState?.players?.[tid] && table.gameState.phase !== 'finished')
+          if (hasActiveHand) forceFoldPlayer(t, tid, Date.now(), true)
+          t.pokerStacks[tid] = 0
+          if (singlePlayer) { singlePlayer.stack = 0; singlePlayer.folded = true }
+          for (const table of tableStates) {
+            const player = table.gameState?.players?.[tid]
+            if (player) { player.stack = 0; player.folded = true }
           }
         } else if (t.pokerStacks) delete t.pokerStacks[tid]
         logAudit(user.id, 'tournament.kick', { tournamentId: t.id, targetId: tid }); await commit('tournaments'); return sendJson(res, 200, { ok: true })
@@ -565,7 +576,7 @@ const server = http.createServer(async (req, res) => {
         if (!wasParticipant && !wasWaitlisted) return sendJson(res, 400, { error: 'Вы не зарегистрированы и не находитесь в очереди' })
         if (wasParticipant) {
           t.participants = t.participants.filter((uid) => uid !== user.id)
-          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
+          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_TOURNAMENT_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
           if (promotedId) {
             logAudit(user.id, 'tournament.waitlist.promote', { tournamentId: t.id, targetId: promotedId })
             void bot.api.sendMessage(promotedId, `Освободилось место в турнире «${t.title}». Вы автоматически зарегистрированы.`).catch(() => {})
@@ -625,12 +636,47 @@ const server = http.createServer(async (req, res) => {
         const id = decodeURIComponent(lbm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (t.gameType !== 'poker') return sendJson(res, 400, { error: 'Лобби только для покера' })
-        const gs = t.gameState; const pokerConfig = normalizePokerConfig(t); const stacks = {}
-        for (const pid of t.participants) { if (gs && gs.players && gs.players[pid]) stacks[pid] = gs.players[pid].stack; else if (t.pokerStacks && typeof t.pokerStacks[pid] === 'number') stacks[pid] = t.pokerStacks[pid]; else stacks[pid] = t.pokerConfig.startingStack }
-        const lb = t.participants.map((pid) => { const u = userInfo(pid); const st = stacks[pid] ?? 0; const ih = gs && gs.players && !!gs.players[pid]; const f = ih ? gs.players[pid].folded : false; let s = 'active'; if (st <= 0) s = 'eliminated'; else if (f) s = 'folded'; return { ...u, stack: st, status: s } }).sort((a, b) => b.stack - a.stack)
-        const sc = gs && gs.players ? Object.keys(gs.players).length : t.participants.filter((pid) => (t.pokerStacks?.[pid] ?? t.pokerConfig.startingStack) > 0).length
-        const tables = [{ id: 'table-1', name: 'Стол №1', status: t.status === 'live' ? (gs && gs.phase !== 'finished' ? 'hand_in_progress' : 'active') : 'waiting', playersCount: sc, maxSeats: pokerConfig.maxPlayers, smallBlind: pokerConfig.smallBlind, bigBlind: pokerConfig.bigBlind }]
-        return sendJson(res, 200, { tournament: enrichTournament(t, user.id), tables, leaderboard: lb, pokerConfig, maxPlayers: pokerConfig.maxPlayers, activeHand: gs ? { handNumber: gs.handNumber || 1, phase: gs.phase, pot: gs.pot, currentPlayerId: gs.currentPlayerId } : null, remainingWithChips: t.participants.filter((pid) => (stacks[pid] ?? 0) > 0).length })
+        const pokerConfig = normalizePokerConfig(t)
+        updateStacksFromGame(t)
+        const stacks = t.pokerStacks || {}
+        const viewerTable = getPokerTableForPlayer(t, user.id)
+        const gs = viewerTable?.gameState || t.gameState || null
+        const gameTables = Array.isArray(t.pokerTables?.tables) ? t.pokerTables.tables : [{
+          id: 'table-1', name: 'Стол №1', playerIds: t.participants || [], gameState: t.gameState || null
+        }]
+        const tablePlayers = new Map()
+        for (const table of gameTables) {
+          for (const [pid, player] of Object.entries(table.gameState?.players || {})) tablePlayers.set(Number(pid), player)
+        }
+        const lb = t.participants.map((pid) => {
+          const u = userInfo(pid); const st = Number(stacks[pid] ?? pokerConfig.startingStack) || 0
+          const player = tablePlayers.get(Number(pid))
+          let status = 'active'
+          if (st <= 0) status = 'eliminated'
+          else if (player?.folded) status = 'folded'
+          return { ...u, stack: st, status }
+        }).sort((a, b) => b.stack - a.stack)
+        const tables = gameTables.map((table, index) => {
+          const game = table.gameState
+          const playerIds = Array.isArray(table.playerIds) ? table.playerIds : Object.keys(game?.players || {}).map(Number)
+          return {
+            id: table.id || `table-${index + 1}`,
+            name: table.name || `Стол №${index + 1}`,
+            status: t.status === 'live' ? (game && game.phase !== 'finished' ? 'hand_in_progress' : 'active') : 'waiting',
+            playersCount: playerIds.filter((pid) => (stacks[pid] ?? pokerConfig.startingStack) > 0).length,
+            maxSeats: MAX_POKER_PLAYERS,
+            smallBlind: pokerConfig.smallBlind,
+            bigBlind: pokerConfig.bigBlind,
+            finalTable: !!t.pokerTables?.finalTable,
+          }
+        })
+        return sendJson(res, 200, {
+          tournament: enrichTournament(t, user.id), tables, leaderboard: lb, pokerConfig,
+          maxPlayers: pokerConfig.maxPlayers,
+          activeHand: gs ? { handNumber: gs.handNumber || 1, phase: gs.phase, pot: gs.pot, currentPlayerId: gs.currentPlayerId } : null,
+          tableId: viewerTable?.id || null, tableName: viewerTable?.name || null,
+          remainingWithChips: t.participants.filter((pid) => (stacks[pid] ?? 0) > 0).length
+        })
       }
       const dsm = pathname.match(/^\/api\/tournaments\/([^/]+)\/durak\/state$/)
       if (dsm && req.method === 'GET') {
@@ -697,8 +743,11 @@ const server = http.createServer(async (req, res) => {
       const psm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
       if (psm && req.method === 'GET') {
         const id = decodeURIComponent(psm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
-        if (!canViewTournament(t, user.id)) return sendJson(res, 404, { error: 'Турнир не найден' })
-        const gs = t.gameState; if (!gs) return sendJson(res, 200, { gameState: null })
+        if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const viewerTable = getPokerTableForPlayer(t, user.id)
+        const gs = viewerTable?.gameState || t.gameState
+        const pokerConfig = normalizePokerConfig(t)
+        if (!gs) return sendJson(res, 200, { gameState: null, tableId: viewerTable?.id || null, tableName: viewerTable?.name || null, tableIndex: viewerTable?.index ?? 0, tableCount: viewerTable?.count ?? 1, finalTable: !!viewerTable?.finalTable })
         const myId = user.id; const mp = gs.players[myId]; const sh = gs.phase === 'finished'
         const hnames = {}; if (gs.showdownHands) for (const pid of Object.keys(gs.showdownHands)) hnames[pid] = gs.showdownHands[pid].name
         const players = Object.keys(gs.players).map((pid) => {
@@ -710,7 +759,19 @@ const server = http.createServer(async (req, res) => {
         const remainingWithChips = t.participants.filter((pid) => (stacks[pid] || 0) > 0).length
         const totalParticipants = t.participants.length
         const myBet = mp ? mp.bet : 0
-        return sendJson(res, 200, { gameState: { phase: gs.phase, communityCards: gs.communityCards, pot: gs.pot, currentBet: gs.currentBet, currentPlayerId: gs.currentPlayerId, turnStartedAt: gs.turnStartedAt, turnLimitMs: TURN_TIME_MS, minRaiseTo: gs.currentBet + (gs.lastFullRaiseSize || t.pokerConfig.bigBlind), smallBlind: t.pokerConfig.smallBlind, bigBlind: t.pokerConfig.bigBlind, winners: gs.winners, winAmounts: gs.winAmounts || {}, handNames: hnames, handNumber: gs.handNumber || 1, finishedAt: gs.finishedAt, myCards: mp ? mp.cards : [], myTurn: gs.currentPlayerId === myId, myFolded: mp ? mp.folded : false, myAllIn: mp ? !!mp.allIn : false, myBet, remainingWithChips, totalParticipants, players } })
+        return sendJson(res, 200, { gameState: {
+          phase: gs.phase, communityCards: gs.communityCards, pot: gs.pot, currentBet: gs.currentBet,
+          currentPlayerId: gs.currentPlayerId, turnStartedAt: gs.turnStartedAt, turnLimitMs: TURN_TIME_MS,
+          minRaiseTo: gs.currentBet + (gs.lastFullRaiseSize || pokerConfig.bigBlind),
+          smallBlind: pokerConfig.smallBlind, bigBlind: pokerConfig.bigBlind,
+          winners: gs.winners, winAmounts: gs.winAmounts || {}, handNames: hnames,
+          handNumber: gs.handNumber || 1, finishedAt: gs.finishedAt, myCards: mp ? mp.cards : [],
+          myTurn: gs.currentPlayerId === myId, myFolded: mp ? mp.folded : false,
+          myAllIn: mp ? !!mp.allIn : false, myBet, remainingWithChips, totalParticipants, players,
+          tableId: viewerTable?.id || 'table-1', tableName: viewerTable?.name || 'Стол №1',
+          tableIndex: viewerTable?.index ?? 0, tableCount: viewerTable?.count ?? 1,
+          finalTable: !!viewerTable?.finalTable,
+        } })
       }
       const pam = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/action$/)
       if (pam && req.method === 'POST') {
@@ -729,10 +790,10 @@ const server = http.createServer(async (req, res) => {
         const canManage = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (!canManage) return sendJson(res, 403, { error: 'Нет прав' })
         if (t.status !== 'live') return sendJson(res, 400, { error: 'Турнир должен быть в статусе «Идёт»' })
-        if (t.gameState && t.gameState.phase !== 'finished') return sendJson(res, 400, { error: 'Раздача уже идёт' })
+        if ((t.gameState && t.gameState.phase !== 'finished') || (t.pokerTables?.tables || []).some((table) => table.gameState && table.gameState.phase !== 'finished')) return sendJson(res, 400, { error: 'На одном из столов ещё идёт раздача' })
         try {
           initializePokerStacks(t)
-          startPokerHand(t, (pid) => !!db.users[pid])
+          startPokerTournament(t, (pid) => !!db.users[pid] && !db.banned.includes(Number(pid)))
           logAudit(user.id, 'poker.start', { tournamentId: t.id })
           await commit('poker')
           return sendJson(res, 200, { ok: true })
@@ -823,9 +884,9 @@ const server = http.createServer(async (req, res) => {
           for (const tournament of db.tournaments) {
             if (tournament.archivedAt || tournament.gameType !== b.gameType || tournament.visibility === 'private' || !['open', 'scheduled'].includes(tournament.status)) continue
             tournament.waitlist = Array.isArray(tournament.waitlist) ? tournament.waitlist : []
-            while ((tournament.participants || []).length < tournamentCapacity(tournament, MAX_POKER_PLAYERS) && tournament.waitlist.length) {
+            while ((tournament.participants || []).length < tournamentCapacity(tournament, MAX_POKER_TOURNAMENT_PLAYERS) && tournament.waitlist.length) {
               const promotedId = promoteFromWaitlist(tournament, {
-                pokerMax: MAX_POKER_PLAYERS,
+                pokerMax: MAX_POKER_TOURNAMENT_PLAYERS,
                 eligible: (uid) => !db.banned.includes(uid),
                 canPromote: (item) => isGameEnabled(db.settings, item.gameType)
               })
@@ -865,7 +926,35 @@ const server = http.createServer(async (req, res) => {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
         const tid = Number(decodeURIComponent(bm[1])); if (!tid) return sendJson(res, 400, { error: 'Неверный ID' }); if (tid === OWNER_ID) return sendJson(res, 400, { error: 'Владельца нельзя' })
         const b = await readJsonBody(req); const banned = !!b.banned
-        if (banned) { if (!db.banned.includes(tid)) db.banned.push(tid); db.globalAdmins = (db.globalAdmins || []).filter((id) => id !== tid); for (const tournament of db.tournaments) tournament.admins = (tournament.admins || []).filter((id) => id !== tid); logAudit(user.id, 'user.ban', { targetId: tid }) } else { db.banned = db.banned.filter((x) => x !== tid); logAudit(user.id, 'user.unban', { targetId: tid }) }
+        if (banned) {
+          if (!db.banned.includes(tid)) db.banned.push(tid)
+          db.globalAdmins = (db.globalAdmins || []).filter((id) => id !== tid)
+          for (const tournament of db.tournaments) {
+            tournament.admins = (tournament.admins || []).filter((id) => id !== tid)
+            if (tournament.gameType !== 'poker' || tournament.status !== 'live') continue
+            const tables = Array.isArray(tournament.pokerTables?.tables) ? tournament.pokerTables.tables : []
+            const inSingle = !!tournament.gameState?.players?.[tid]
+            const inMulti = tables.some((table) => !!table.gameState?.players?.[tid])
+            if (!inSingle && !inMulti) continue
+            const active = (inSingle && tournament.gameState.phase !== 'finished') ||
+              tables.some((table) => table.gameState?.players?.[tid] && table.gameState.phase !== 'finished')
+            if (active) forceFoldPlayer(tournament, tid, Date.now(), true)
+            tournament.pokerStacks = tournament.pokerStacks || {}
+            tournament.pokerStacks[tid] = 0
+            if (tournament.gameState?.players?.[tid]) {
+              tournament.gameState.players[tid].stack = 0
+              tournament.gameState.players[tid].folded = true
+            }
+            for (const table of tables) {
+              const player = table.gameState?.players?.[tid]
+              if (player) { player.stack = 0; player.folded = true }
+            }
+          }
+          logAudit(user.id, 'user.ban', { targetId: tid })
+        } else {
+          db.banned = db.banned.filter((x) => x !== tid)
+          logAudit(user.id, 'user.unban', { targetId: tid })
+        }
         await commit('users'); return sendJson(res, 200, { ok: true })
       }
       const mm = pathname.match(/^\/api\/owner\/users\/([^/]+)\/mute$/)
@@ -906,7 +995,7 @@ const server = http.createServer(async (req, res) => {
 const PORT = Number(process.env.PORT) || 3000
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`HTTP server started on port ${PORT}`)
-  console.log(`Mini App version: v16`)
+  console.log(`Mini App version: v17`)
   console.log(`Владелец: ${OWNER_USERNAME} (${OWNER_ID})`)
 })
 

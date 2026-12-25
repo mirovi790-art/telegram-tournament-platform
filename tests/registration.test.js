@@ -8,7 +8,7 @@ function tournament(overrides = {}) {
 
 test('capacity respects game-specific configured limits', () => {
   assert.equal(tournamentCapacity(tournament()), 2)
-  assert.equal(tournamentCapacity(tournament({ gameType: 'poker', maxPlayers: 100 }), 8), 8)
+  assert.equal(tournamentCapacity(tournament({ gameType: 'poker', maxPlayers: 100 })), 100)
 })
 
 test('waitlist keeps FIFO order and prevents duplicate entries', () => {

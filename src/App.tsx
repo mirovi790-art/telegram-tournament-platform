@@ -21,6 +21,7 @@ interface Tournament {
 interface Announcement { id: string; text: string; createdAt: string }
 interface OwnerUser { id: number; firstName: string; lastName: string; username: string; photoUrl?: string; banned: boolean; muted?: boolean; globalAdmin?: boolean; isOwner: boolean }
 interface PlatformSettings { enabledGames: { poker: boolean; durak: boolean; wheel: boolean } }
+interface BackupEntry { id: string; size: number; createdAt: string }
 interface OwnerStatistics {
   generatedAt: string
   usersCount: number
@@ -59,10 +60,10 @@ interface WheelState {
 }
 interface ConfirmState { open: boolean; title: string; message: string; onConfirm: () => void | Promise<void> }
 
-const APP_VERSION = 'v15'
+const APP_VERSION = 'v16'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо фортуны', poker: 'Texas Hold’em', durak: 'Дурак' }
-const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.archive': 'Турнир перемещён в архив', 'tournament.restore': 'Турнир восстановлен', 'tournament.delete_permanent': 'Турнир удалён навсегда', 'game.availability': 'Изменена доступность игрового режима', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически', 'tournament.waitlist.join': 'Вход в очередь ожидания', 'tournament.waitlist.already': 'Повторный запрос очереди', 'tournament.waitlist.leave': 'Выход из очереди', 'tournament.waitlist.promote': 'Игрок приглашён из очереди' }
+const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.archive': 'Турнир перемещён в архив', 'tournament.restore': 'Турнир восстановлен', 'tournament.delete_permanent': 'Турнир удалён навсегда', 'game.availability': 'Изменена доступность игрового режима', 'backup.create': 'Создана резервная копия', 'backup.restore': 'Восстановлены данные из резервной копии', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически', 'tournament.waitlist.join': 'Вход в очередь ожидания', 'tournament.waitlist.already': 'Повторный запрос очереди', 'tournament.waitlist.leave': 'Выход из очереди', 'tournament.waitlist.promote': 'Игрок приглашён из очереди' }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const initData = WebApp.initData || ''
@@ -393,10 +394,12 @@ function App() {
   const [newSmallBlind, setNewSmallBlind] = useState(10)
   const [newBigBlind, setNewBigBlind] = useState(20)
   const [newVisibility, setNewVisibility] = useState<'public' | 'private'>('public')
-  const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit' | 'archive' | 'stats' | 'games'>('main')
+  const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit' | 'archive' | 'stats' | 'games' | 'backups'>('main')
   const [annText, setAnnText] = useState('')
   const [ownerUsers, setOwnerUsers] = useState<OwnerUser[]>([])
   const [archivedTournaments, setArchivedTournaments] = useState<Tournament[]>([])
+  const [backupEntries, setBackupEntries] = useState<BackupEntry[]>([])
+  const [backupStorage, setBackupStorage] = useState<'postgresql' | 'json'>('json')
   const [ownerStatistics, setOwnerStatistics] = useState<OwnerStatistics | null>(null)
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings | null>(null)
   const [ownerQuery, setOwnerQuery] = useState('')
@@ -654,6 +657,35 @@ function App() {
       setArchivedTournaments(data.tournaments)
     } catch (e: any) { setError(e.message) }
   }
+  const loadOwnerBackups = async () => {
+    try {
+      const data = await apiFetch<{ backups: BackupEntry[]; storage: 'postgresql' | 'json' }>('/api/owner/backups')
+      setBackupEntries(data.backups)
+      setBackupStorage(data.storage)
+    } catch (e: any) { setError(e.message) }
+  }
+  const handleCreateBackup = () => {
+    askConfirm('Создать резервную копию?', 'Будут сохранены пользователи, турниры, настройки, участники и результаты игр. Старые копии автоматически ограничиваются последними 20 файлами.', async () => {
+      try {
+        setError(null)
+        await apiFetch<{ backup: BackupEntry }>('/api/owner/backups', { method: 'POST' })
+        showTempNotice('Резервная копия создана')
+        await loadOwnerBackups()
+      } catch (e: any) { setError(e.message) }
+    })
+  }
+  const handleRestoreBackup = (backup: BackupEntry) => {
+    askConfirm('Восстановить резервную копию?', `Текущие данные платформы будут заменены состоянием из копии от ${formatDate(backup.createdAt)}. Перед заменой сервер автоматически создаст дополнительную копию текущего состояния.`, async () => {
+      try {
+        setError(null)
+        await apiFetch(`/api/owner/backups/${encodeURIComponent(backup.id)}/restore`, { method: 'POST' })
+        showTempNotice('Данные восстановлены из резервной копии')
+        await loadData(true)
+        await loadOwnerBackups()
+        await loadOwnerStatistics()
+      } catch (e: any) { setError(e.message) }
+    })
+  }
   const loadOwnerStatistics = async () => {
     try {
       const data = await apiFetch<{ statistics: OwnerStatistics }>('/api/owner/stats')
@@ -735,7 +767,7 @@ function App() {
   const handleExitTable = () => { const tid = gameId; setGameId(null); if (tid) { setLobbyId(tid); setLobbyTab('tournaments') } }
   const openLobby = (tid: string) => { setSelectedId(null); setLobbyId(tid); setLobbyTab('tournaments') }
 
-  useEffect(() => { if (tab === 'owner' && me?.isOwner) { if (ownerSection === 'users') loadOwnerUsers(ownerQuery); if (ownerSection === 'audit') loadAudit(); if (ownerSection === 'archive') loadOwnerArchive(); if (ownerSection === 'stats') loadOwnerStatistics(); if (ownerSection === 'games') loadOwnerGameSettings() } }, [tab, ownerSection, me?.isOwner])
+  useEffect(() => { if (tab === 'owner' && me?.isOwner) { if (ownerSection === 'users') loadOwnerUsers(ownerQuery); if (ownerSection === 'audit') loadAudit(); if (ownerSection === 'archive') loadOwnerArchive(); if (ownerSection === 'stats') loadOwnerStatistics(); if (ownerSection === 'games') loadOwnerGameSettings(); if (ownerSection === 'backups') loadOwnerBackups() } }, [tab, ownerSection, me?.isOwner])
 
   if (loading) return <div className="app"><div className="card"><p>Загрузка...</p></div></div>
 
@@ -889,6 +921,7 @@ function App() {
             <button className={ownerSection === 'users' ? 'active' : ''} onClick={() => setOwnerSection('users')}>Люди</button>
             <button className={ownerSection === 'audit' ? 'active' : ''} onClick={() => setOwnerSection('audit')}>Журнал</button>
             <button className={ownerSection === 'archive' ? 'active' : ''} onClick={() => setOwnerSection('archive')}>Архив</button>
+            <button className={ownerSection === 'backups' ? 'active' : ''} onClick={() => setOwnerSection('backups')}>Копии</button>
             <button className={ownerSection === 'stats' ? 'active' : ''} onClick={() => setOwnerSection('stats')}>Статистика</button>
             <button className={ownerSection === 'games' ? 'active' : ''} onClick={() => setOwnerSection('games')}>Игры</button>
           </div>
@@ -950,6 +983,32 @@ function App() {
                 <p className="hint" style={{ marginTop: 6 }}>Нельзя создать новый турнир или подать заявку в этот режим. Уже идущие партии продолжаются, существующие записи и результаты сохраняются. Запланированные турниры автоматически запустятся после повторного включения, когда наступит время и будет достаточно игроков.</p>
               </div>
             </>}
+          </>}
+          {ownerSection === 'backups' && <>
+            <div className="card">
+              <strong>Резервное копирование</strong>
+              <p className="hint" style={{ marginTop: 6 }}>
+                Текущий источник: {backupStorage === 'postgresql' ? 'PostgreSQL' : 'локальный data.json'}.
+                Копии сохраняются на сервере. Хранится не более 20 последних копий.
+              </p>
+              <p className="hint">Для PostgreSQL также включите резервное копирование у провайдера базы данных и храните копию вне BotHost.</p>
+              <div className="row-gap wrap" style={{ marginTop: 12 }}>
+                <button className="green-btn" onClick={handleCreateBackup}>Создать копию</button>
+                <button className="secondary-btn" onClick={loadOwnerBackups}>Обновить список</button>
+              </div>
+            </div>
+            {backupEntries.length === 0 && <div className="card"><p className="hint">Резервных копий пока нет.</p></div>}
+            {backupEntries.map((backup) => (
+              <div key={backup.id} className="card">
+                <div className="row-between" style={{ gap: 10 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <p><strong>{formatDate(backup.createdAt)}</strong></p>
+                    <p className="hint">{Math.max(1, Math.round(backup.size / 1024))} КБ · {backup.id}</p>
+                  </div>
+                  <button className="small-btn approve" onClick={() => handleRestoreBackup(backup)}>Восстановить</button>
+                </div>
+              </div>
+            ))}
           </>}
           {ownerSection === 'stats' && <>
             <div className="row-between" style={{ marginBottom: 10 }}>

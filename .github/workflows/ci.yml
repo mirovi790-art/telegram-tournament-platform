@@ -33,6 +33,7 @@ jobs:
           node --check owner-stats.js
           node --check platform-settings.js
           node --check postgres-store.js
+          node --check backup-manager.js
       - name: Test game engines and access rules
         run: npm test
       - name: Check frontend TypeScript

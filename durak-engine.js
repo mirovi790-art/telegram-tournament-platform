@@ -159,14 +159,15 @@ export function playDurakCard(game, playerId, cardId, targetIndex = null) {
     player.hand.splice(cardIndex, 1)
     game.table[targetIndex].defense = card
     if (game.table.every((pair) => pair.defense)) {
-      game.phase = 'throw'
-      game.throwCursor = 0
-      game.throwOrder = []
-      for (let step = 0; step < game.players.length; step++) {
-        const index = (game.attackerIndex + step) % game.players.length
-        const candidate = game.players[index]
-        if (candidate.id !== playerAt(game, game.defenderIndex).id) game.throwOrder.push(candidate.id)
+      if (!game.throwOrder.length) {
+        game.throwCursor = 0
+        for (let step = 0; step < game.players.length; step++) {
+          const index = (game.attackerIndex + step) % game.players.length
+          const candidate = game.players[index]
+          if (candidate.id !== playerAt(game, game.defenderIndex).id) game.throwOrder.push(candidate.id)
+        }
       }
+      game.phase = 'throw'
       if (!nextThrower(game)) settleRound(game, true)
     }
     return game

@@ -3,7 +3,7 @@ const MAX_RULES_LENGTH = 5000
 const MAX_DESCRIPTION_LENGTH = 2000
 
 export function normalizePlaceRewards(input, gameType) {
-  const maxPlace = gameType === 'poker' ? 8 : gameType === 'durak' ? 6 : 50
+  const maxPlace = gameType === 'poker' ? 100 : gameType === 'durak' ? 6 : 50
   const rewards = new Map()
   for (const raw of (Array.isArray(input) ? input.slice(0, 50) : [])) {
     const place = Number(raw?.place)

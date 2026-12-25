@@ -309,17 +309,26 @@ const server = http.createServer(async (req, res) => {
         commit(t.gameType === 'poker' && t.status === 'live' ? 'poker' : 'tournaments')
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
-      const jm = pathname.match(/^\\/api\\/tournaments\\/([^/]+)\\/join$/)
+      const jm = pathname.match(/^\/api\/tournaments\/([^/]+)\/join$/)
       if (jm && req.method === 'POST') {
         const id = decodeURIComponent(jm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (t.status !== 'open' && t.status !== 'scheduled') return sendJson(res, 400, { error: 'Запись закрыта' })
         const cm = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (t.visibility === 'private' && !cm) return sendJson(res, 403, { error: 'Закрытый турнир. Подайте заявку.' })
         t.waitlist = Array.isArray(t.waitlist) ? t.waitlist : []
-        const wasWaitlisted = t.waitlist.some((entry) => Number(entry.userId) === user.id)
-        const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
         const capacity = tournamentCapacity(t, MAX_POKER_PLAYERS)
+        const promotedIds = []
+        while (t.participants.length < capacity && t.waitlist.length) {
+          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
+          if (!promotedId) break
+          promotedIds.push(promotedId)
+        }
+        for (const promotedId of promotedIds) {
+          logAudit(user.id, 'tournament.waitlist.promote', { tournamentId: t.id, targetId: promotedId })
+          void bot.api.sendMessage(promotedId, `Освободилось место в турнире «${t.title}». Вы автоматически зарегистрированы.`).catch(() => {})
+        }
         if (!t.participants.includes(user.id) && t.participants.length >= capacity) {
+          if (t.visibility !== 'public') return sendJson(res, 400, { error: 'Свободных мест в закрытом турнире больше нет' })
           const queued = addToWaitlist(t, user.id)
           logAudit(user.id, queued.added ? 'tournament.waitlist.join' : 'tournament.waitlist.already', { tournamentId: t.id, position: queued.position })
           commit('waitlist')
@@ -330,8 +339,7 @@ const server = http.createServer(async (req, res) => {
           t.participants.push(user.id)
           logAudit(user.id, 'tournament.join', { tournamentId: t.id })
         }
-        if (promotedId || !t.participants.includes(user.id) || wasWaitlisted) commit('tournaments')
-        else commit('tournaments')
+        commit('tournaments')
         return sendJson(res, 200, { waitlisted: false, tournament: enrichTournament(t, user.id) })
       }
       const apm = pathname.match(/^\/api\/tournaments\/([^/]+)\/apply$/)
@@ -391,11 +399,11 @@ const server = http.createServer(async (req, res) => {
         } else if (t.pokerStacks) delete t.pokerStacks[tid]
         logAudit(user.id, 'tournament.kick', { tournamentId: t.id, targetId: tid }); commit('tournaments'); return sendJson(res, 200, { ok: true })
       }
-      const lvm = pathname.match(/^\\/api\\/tournaments\\/([^/]+)\\/leave$/)
+      const lvm = pathname.match(/^\/api\/tournaments\/([^/]+)\/leave$/)
       if (lvm && req.method === 'POST') {
         const id = decodeURIComponent(lvm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
-        if (t.status === 'live' || t.status === 'finished') return sendJson(res, 400, { error: 'Нельзя выйти' })
         const wasParticipant = t.participants.includes(user.id)
+        if (wasParticipant && (t.status === 'live' || t.status === 'finished')) return sendJson(res, 400, { error: 'Нельзя выйти из уже начавшегося турнира' })
         const wasWaitlisted = removeFromWaitlist(t, user.id)
         if (!wasParticipant && !wasWaitlisted) return sendJson(res, 400, { error: 'Вы не зарегистрированы и не находитесь в очереди' })
         if (wasParticipant) {

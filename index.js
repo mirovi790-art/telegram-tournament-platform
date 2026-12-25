@@ -9,6 +9,7 @@ import { canViewTournament } from './security.js'
 import { canCreateTournament, getUserRole } from './roles.js'
 import { startScheduledTournament } from './schedule.js'
 import { addToWaitlist, promoteFromWaitlist, removeFromWaitlist, tournamentCapacity } from './registration.js'
+import { normalizePlaceRewards, normalizeTournamentDescription, normalizeTournamentRules } from './tournament-config.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { createWheelGame, getWheelPublicState, getWheelStandings, spinWheel } from './wheel-engine.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
@@ -236,16 +237,9 @@ const server = http.createServer(async (req, res) => {
         const gt = ['poker', 'durak', 'wheel'].includes(b.gameType) ? b.gameType : 'wheel'; const vis = b.visibility === 'private' ? 'private' : 'public'
         const parsedStart = b.startAt ? new Date(b.startAt) : new Date()
         if (Number.isNaN(parsedStart.getTime())) return sendJson(res, 400, { error: 'Некорректная дата начала турнира' })
-        const maxPrizePlace = gt === 'poker' ? MAX_POKER_PLAYERS : gt === 'durak' ? 6 : 50
-        const prizeMap = new Map()
-        for (const rawPrize of (Array.isArray(b.prizes) ? b.prizes.slice(0, 50) : [])) {
-          const place = Number(rawPrize?.place)
-          const reward = String(rawPrize?.reward || '').trim().slice(0, 100)
-          if (Number.isSafeInteger(place) && place >= 1 && place <= maxPrizePlace && reward && !prizeMap.has(place)) prizeMap.set(place, reward)
-        }
-        const prizes = [...prizeMap.entries()].sort((a, b) => a[0] - b[0]).map(([place, reward]) => ({ place, reward }))
-        const rules = String(b.rules || '').trim().slice(0, 5000)
-        const description = String(b.description || '').trim().slice(0, 2000)
+        const prizes = normalizePlaceRewards(b.prizes, gt)
+        const rules = normalizeTournamentRules(b.rules)
+        const description = normalizeTournamentDescription(b.description)
         const rawPokerConfig = b.pokerConfig && typeof b.pokerConfig === 'object' ? b.pokerConfig : {}
         const pokerConfig = {
           startingStack: rawPokerConfig.startingStack == null ? 1000 : Number(rawPokerConfig.startingStack),

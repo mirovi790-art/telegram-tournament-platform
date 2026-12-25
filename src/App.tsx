@@ -5,7 +5,7 @@ type Role = 'owner' | 'admin' | 'tournament_admin' | 'participant' | 'banned' | 
 interface TgUser { id: number; firstName?: string; lastName?: string; username?: string; photoUrl?: string }
 interface MeResponse { authenticated: boolean; role: Role; isOwner: boolean; ownerId: number; user: TgUser | null }
 interface ParticipantInfo { id: number; firstName: string; username: string; photoUrl?: string }
-interface FinalStanding extends ParticipantInfo { stack?: number; place?: number }
+interface FinalStanding extends ParticipantInfo { stack?: number; points?: number; place?: number }
 interface JoinRequestInfo extends ParticipantInfo { createdAt: string }
 interface Tournament {
   id: string; title: string; description: string; rules: string
@@ -33,9 +33,17 @@ interface DurakState {
   table: { attack: DurakCard; defense: DurakCard | null }[]
   trumpCard: DurakCard; trumpSuit: string; deckCount: number; winnerIds: number[]; loserId: number | null
 }
+interface WheelSpin { spinNumber: number; playerId: number; segmentIndex: number; points: number; spunAt: string }
+interface WheelState {
+  gameType: 'wheel'; phase: 'active' | 'finished'; currentPlayerId: number | null
+  segments: number[]
+  players: { id: number; points: number; hasSpun: boolean; lastSpin: WheelSpin | null }[]
+  history: WheelSpin[]; lastSpin: WheelSpin | null
+  standings: { id: number; points: number; place: number; hasSpun: boolean }[]
+}
 interface ConfirmState { open: boolean; title: string; message: string; onConfirm: () => void | Promise<void> }
 
-const APP_VERSION = 'v11'
+const APP_VERSION = 'v12'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо', poker: 'Покер', durak: 'Дурак' }
 const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор' }
@@ -351,6 +359,8 @@ function App() {
   const [pokerState, setPokerState] = useState<PokerState | null>(null)
   const [durakState, setDurakState] = useState<DurakState | null>(null)
   const [durakTargetIndex, setDurakTargetIndex] = useState<number | null>(null)
+  const [wheelState, setWheelState] = useState<WheelState | null>(null)
+  const [wheelRotation, setWheelRotation] = useState(0)
   const [tick, setTick] = useState(Date.now())
   const [standingsId, setStandingsId] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
@@ -373,6 +383,7 @@ function App() {
   const myId = me?.user?.id
   const loadPromiseRef = useRef<Promise<void> | null>(null)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const wheelSpinSeenRef = useRef(0)
 
   const showTempNotice = (t: string) => { setNotice(t); setTimeout(() => setNotice(null), 2500) }
   const askConfirm = (title: string, message: string, onConfirm: () => void | Promise<void>) => setConfirmModal({ open: true, title, message, onConfirm })
@@ -489,6 +500,36 @@ function App() {
     return () => { alive = false; clearInterval(timer) }
   }, [gameId, tournaments])
 
+  useEffect(() => {
+    if (!gameId) { setWheelState(null); setWheelRotation(0); wheelSpinSeenRef.current = 0; return }
+    const tournament = tournaments.find((item) => item.id === gameId)
+    if (tournament?.gameType !== 'wheel') { setWheelState(null); setWheelRotation(0); wheelSpinSeenRef.current = 0; return }
+    let alive = true
+    let inFlight = false
+    const poll = async () => {
+      if (!alive || inFlight || document.hidden) return
+      inFlight = true
+      try {
+        const data = await apiFetch<{ gameState: WheelState | null }>(`/api/tournaments/${encodeURIComponent(gameId)}/wheel/state`)
+        if (alive) setWheelState(data.gameState)
+      } catch (e: any) {
+        if (alive && e?.message) setError(e.message)
+      } finally { inFlight = false }
+    }
+    void poll()
+    const timer = setInterval(() => { void poll() }, 1200)
+    return () => { alive = false; clearInterval(timer) }
+  }, [gameId, tournaments])
+
+  useEffect(() => {
+    const spin = wheelState?.lastSpin
+    if (!spin || spin.spinNumber <= wheelSpinSeenRef.current) return
+    wheelSpinSeenRef.current = spin.spinNumber
+    const sector = 360 / Math.max(1, wheelState?.segments.length || 10)
+    const target = 360 - (spin.segmentIndex + 0.5) * sector
+    setWheelRotation((rotation) => rotation + 5 * 360 + target)
+  }, [wheelState])
+
   useEffect(() => { if (!pokerState || pokerState.phase === 'finished') return; const id = setInterval(() => setTick(Date.now()), 250); return () => clearInterval(id) }, [pokerState])
 
   useEffect(() => {
@@ -496,7 +537,7 @@ function App() {
     const t = tournaments.find((x) => x.id === gameId)
     if (!t) return
     if (t.status === 'finished' || t.status === 'cancelled') {
-      const tid = gameId; setGameId(null); setPokerState(null); setDurakState(null)
+      const tid = gameId; setGameId(null); setPokerState(null); setDurakState(null); setWheelState(null)
       if (t.gameType === 'poker') { setLobbyId(tid); setLobbyTab('tournaments') }
       else { setSelectedId(tid) }
       showTempNotice('Турнир завершён')
@@ -565,6 +606,15 @@ function App() {
         method: 'POST', body: JSON.stringify({ action, cardId, targetIndex })
       })
       setDurakTargetIndex(null)
+      await loadData(true)
+    } catch (e: any) { setError(e.message) }
+  }
+  const handleWheelSpin = async () => {
+    if (!gameId) return
+    try {
+      setError(null)
+      const result = await apiFetch<{ gameState: WheelState }>(`/api/tournaments/${encodeURIComponent(gameId)}/wheel/spin`, { method: 'POST' })
+      setWheelState(result.gameState)
       await loadData(true)
     } catch (e: any) { setError(e.message) }
   }
@@ -862,6 +912,9 @@ function App() {
             {selectedTournament.gameType === 'durak' && selectedTournament.status === 'live' && (selectedTournament.joined || selectedTournament.canManage) && (
               <button className="green-btn" style={{ marginTop: 10 }} onClick={() => { setGameId(selectedTournament.id); setSelectedId(null) }}>🃏 Играть в Дурака</button>
             )}
+            {selectedTournament.gameType === 'wheel' && selectedTournament.status === 'live' && (
+              <button className="green-btn" style={{ marginTop: 10 }} onClick={() => { setGameId(selectedTournament.id); setSelectedId(null) }}>🎡 Открыть колесо</button>
+            )}
 
             {selectedTournament.canManage && selectedTournament.joinRequestsInfo && selectedTournament.joinRequestsInfo.length > 0 && (
               <div className="requests-box"><p><strong>Заявки:</strong></p><div className="participants-list">{selectedTournament.joinRequestsInfo.map((r) => <div key={r.id} className="participant-row"><Avatar photoUrl={r.photoUrl} name={r.firstName} size={26} /><div style={{ flex: 1 }}><p><strong>{r.firstName}</strong></p></div><div className="row-gap"><button className="small-btn approve" onClick={() => handleApprove(selectedTournament.id, r.id)}>✓</button><button className="small-btn danger" onClick={() => handleReject(selectedTournament.id, r.id)}>✕</button></div></div>)}</div></div>
@@ -889,7 +942,7 @@ function App() {
                 <span style={{ fontWeight: 900, color: '#FFD080', minWidth: 24 }}>{p.place || i + 1}</span>
                 <Avatar photoUrl={p.photoUrl} name={p.firstName} size={28} winner={i === 0} />
                 <div style={{ flex: 1 }}><div style={{ color: '#fff', fontWeight: 700 }}>{p.firstName}</div>{i === 0 && <div style={{ color: '#FFD080', fontSize: 11 }}>🏆 Победитель</div>}</div>
-                {typeof p.stack === 'number' && <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.stack} 🪙</span>}
+                {typeof p.points === 'number' ? <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.points} очков</span> : typeof p.stack === 'number' && <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.stack} 🪙</span>}
               </div>
             ))}
           </div>
@@ -966,10 +1019,51 @@ function App() {
 
       {gameTournament && gameTournament.gameType === 'wheel' && (
         <div className="modal-backdrop" onClick={() => setGameId(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="row-between"><h2>{gameTournament.title}</h2><button className="close-btn" onClick={() => setGameId(null)}>×</button></div>
-            <div className="game-stage"><div className="wheel"><div className="wheel-center">🎯</div></div></div>
-            <button className="secondary-btn" style={{ marginTop: 10 }} onClick={() => setGameId(null)}>Покинуть</button>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, background: '#25163F', color: '#fff', border: '2px solid #6B4E91' }}>
+            <div className="row-between"><h2>🎡 {gameTournament.title}</h2><button className="close-btn" onClick={() => setGameId(null)}>×</button></div>
+            {!wheelState ? <p className="hint">Подключаемся к колесу…</p> : (() => {
+              const myTurn = wheelState.currentPlayerId === myId
+              const displayName = (id: number) => gameTournament.participantsInfo?.find((p) => p.id === id)?.firstName || `Игрок #${String(id).slice(-4)}`
+              const winners = wheelState.standings.filter((standing) => standing.place === 1)
+              const gradient = 'conic-gradient(#E7B84E 0deg 36deg, #287B60 36deg 72deg, #9472C7 72deg 108deg, #E07A52 108deg 144deg, #3F82B8 144deg 180deg, #D65B73 180deg 216deg, #65A86B 216deg 252deg, #B68B46 252deg 288deg, #5E68A8 288deg 324deg, #B05E9C 324deg 360deg)'
+              return (
+                <>
+                  <div className="game-stage" style={{ padding: 18, background: '#34234F', borderRadius: 18, margin: '12px 0' }}>
+                    <div style={{ position: 'relative', width: 270, height: 270, margin: '0 auto' }}>
+                      <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', border: '8px solid #E9C56E', background: gradient, transform: `rotate(${wheelRotation}deg)`, transition: 'transform 4s cubic-bezier(.12,.75,.18,1)', boxShadow: '0 8px 26px rgba(0,0,0,.35)' }}>
+                        {wheelState.segments.map((points, index) => {
+                          const angle = index * 36 + 18
+                          return <div key={index} style={{ position: 'absolute', left: '50%', top: '50%', transform: `rotate(${angle}deg) translateY(-101px) rotate(-${angle}deg)`, color: '#23163F', fontWeight: 900, fontSize: 15, width: 42, textAlign: 'center', marginLeft: -21, marginTop: -10 }}>{points}</div>
+                        })}
+                      </div>
+                      <div style={{ position: 'absolute', zIndex: 2, left: '50%', top: -13, transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '14px solid transparent', borderRight: '14px solid transparent', borderTop: '28px solid #FFF2C9', filter: 'drop-shadow(0 2px 3px rgba(0,0,0,.5))' }} />
+                      <div style={{ position: 'absolute', zIndex: 2, left: '50%', top: '50%', transform: 'translate(-50%,-50%)', width: 76, height: 76, borderRadius: '50%', background: '#FFF4D8', border: '6px solid #D7B35C', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#43295C', fontWeight: 900 }}>GG</div>
+                    </div>
+                    <p style={{ textAlign: 'center', marginTop: 12, color: '#F6E8C7' }}>Очки за удачу · без денежных ставок</p>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', padding: 10, borderRadius: 12, background: '#3B2A5D', marginBottom: 10 }}>
+                    <strong>{wheelState.phase === 'finished' ? 'Турнир завершён' : myTurn ? 'Ваш ход — крутите колесо' : `Ход: ${wheelState.currentPlayerId == null ? '—' : displayName(wheelState.currentPlayerId)}`}</strong>
+                    <span>Спинов: {wheelState.history.length}/{wheelState.players.length}</span>
+                  </div>
+                  {wheelState.lastSpin && <div style={{ padding: 10, borderRadius: 12, background: '#205D4C', marginBottom: 10, textAlign: 'center' }}><strong>{displayName(wheelState.lastSpin.playerId)}: +{wheelState.lastSpin.points} очков</strong></div>}
+                  {wheelState.phase === 'finished' ? (
+                    <div style={{ padding: 12, borderRadius: 12, background: '#3B2A5D' }}>
+                      <strong>🏆 Победители: {winners.map((standing) => displayName(standing.id)).join(', ') || '—'}</strong>
+                    </div>
+                  ) : <button className="green-btn" disabled={!myTurn} onClick={handleWheelSpin} style={{ width: '100%', marginBottom: 12 }}>{myTurn ? '🎡 Крутить колесо' : 'Ожидание своего хода'}</button>}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 8 }}>
+                    {wheelState.standings.map((standing) => {
+                      const player = wheelState.players.find((item) => item.id === standing.id)
+                      return <div key={standing.id} style={{ padding: 9, borderRadius: 10, background: standing.place === 1 ? '#5B4626' : '#3B2A5D', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span>{standing.place}. {displayName(standing.id)}</span><strong>{standing.points}</strong>
+                        <small>{player?.hasSpun ? 'готово' : 'ожидает'}</small>
+                      </div>
+                    })}
+                  </div>
+                </>
+              )
+            })()}
+            <button className="secondary-btn" style={{ marginTop: 12, width: '100%' }} onClick={() => setGameId(null)}>Покинуть игру</button>
           </div>
         </div>
       )}

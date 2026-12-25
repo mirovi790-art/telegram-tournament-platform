@@ -12,7 +12,7 @@ interface Tournament {
   gameType: 'wheel' | 'poker' | 'durak'; status: 'draft' | 'scheduled' | 'open' | 'live' | 'finished' | 'cancelled'
   visibility?: 'public' | 'private'
   pokerConfig?: { startingStack: number; smallBlind: number; bigBlind: number; maxPlayers?: number }
-  joinRequestsCount?: number; joinRequestsInfo?: JoinRequestInfo[]; myRequestStatus?: string | null; finishRequested?: boolean
+  joinRequestsCount?: number; joinRequestsInfo?: JoinRequestInfo[]; waitlistCount?: number; waitlisted?: boolean; waitlistPosition?: number | null; waitlistInfo?: JoinRequestInfo[]; myRequestStatus?: string | null; finishRequested?: boolean
   startAt: string; endAt: string | null; createdBy: number; admins: number[]; participants: number[]; createdAt: string
   participantsCount?: number; maxPlayers?: number; participantsInfo?: ParticipantInfo[]; adminsInfo?: ParticipantInfo[]; creatorInfo?: ParticipantInfo
   joined?: boolean; canManage?: boolean; isCreator?: boolean; finalStandings?: FinalStanding[] | null
@@ -550,11 +550,31 @@ function App() {
   const activeTournaments = useMemo(() => tournaments.filter((t) => t.status === 'open' || t.status === 'live' || t.status === 'scheduled'), [tournaments])
   const finishedTournaments = useMemo(() => tournaments.filter((t) => t.status === 'finished' && (t.isOwner || (myId ? t.participants.includes(myId) : false))), [tournaments, myId])
 
-  const handleJoin = async (id: string) => { try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/join`, { method: 'POST' }); showTempNotice('Вы зарегистрированы в турнире'); await loadData(true) } catch (e: any) { setError(e.message) } }
-  const handleApply = async (id: string) => { try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/apply`, { method: 'POST' }); showTempNotice('Заявка отправлена'); await loadData(true) } catch (e: any) { setError(e.message) } }
+  const handleJoin = (id: string) => {
+    const tournament = tournaments.find((item) => item.id === id)
+    askConfirm('Подтвердите участие', `Вы записываетесь в турнир «${tournament?.title || 'Без названия'}». Если мест не останется, вы будете добавлены в очередь ожидания по порядку подачи заявки.`, async () => {
+      try {
+        setError(null)
+        const result = await apiFetch<{ waitlisted?: boolean; position?: number }>(`/api/tournaments/${encodeURIComponent(id)}/join`, { method: 'POST' })
+        showTempNotice(result.waitlisted ? `Вы в очереди ожидания · место ${result.position || '—'}` : 'Вы зарегистрированы в турнире')
+        await loadData(true)
+      } catch (e: any) { setError(e.message) }
+    })
+  }
+  const handleApply = (id: string) => {
+    const tournament = tournaments.find((item) => item.id === id)
+    askConfirm('Подать заявку?', `Организатор турнира «${tournament?.title || 'Без названия'}» увидит вашу заявку и сможет принять или отклонить её.`, async () => {
+      try {
+        setError(null)
+        await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/apply`, { method: 'POST' })
+        showTempNotice('Заявка отправлена')
+        await loadData(true)
+      } catch (e: any) { setError(e.message) }
+    })
+  }
   const handleApprove = async (tid: string, uid: number) => { try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(tid)}/requests/${uid}/approve`, { method: 'POST' }); showTempNotice('Одобрено'); await loadData(true) } catch (e: any) { setError(e.message) } }
   const handleReject = async (tid: string, uid: number) => { try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(tid)}/requests/${uid}/reject`, { method: 'POST' }); showTempNotice('Отклонено'); await loadData(true) } catch (e: any) { setError(e.message) } }
-  const handleLeave = async (id: string) => { try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/leave`, { method: 'POST' }); showTempNotice('Вы вышли'); await loadData(true) } catch (e: any) { setError(e.message) } }
+  const handleLeave = async (id: string) => { try { setError(null); const result = await apiFetch<{ wasWaitlisted?: boolean }>(`/api/tournaments/${encodeURIComponent(id)}/leave`, { method: 'POST' }); showTempNotice(result.wasWaitlisted ? 'Вы удалены из очереди ожидания' : 'Вы вышли из турнира'); await loadData(true) } catch (e: any) { setError(e.message) } }
   const handleStatusChange = async (id: string, status: Tournament['status']) => { try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }); showTempNotice('Статус обновлён'); await loadData(true) } catch (e: any) { setError(e.message) } }
   const handleDelete = (id: string) => { askConfirm('Удалить турнир?', 'Без возможности восстановления.', async () => { try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(id)}`, { method: 'DELETE' }); showTempNotice('Удалён'); if (selectedId === id) setSelectedId(null); if (lobbyId === id) setLobbyId(null); if (gameId === id) setGameId(null); await loadData(true) } catch (e: any) { setError(e.message) } }) }
   const handleFinish = (id: string) => { askConfirm('Завершить турнир?', 'Если раздача уже идёт, турнир завершится после её окончания.', async () => { try { setError(null); const result = await apiFetch<{ finishRequested?: boolean }>(`/api/tournaments/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'finished' }) }); showTempNotice(result.finishRequested ? 'Завершение после текущей раздачи' : 'Завершён'); await loadData(true) } catch (e: any) { setError(e.message) } }) }
@@ -698,8 +718,9 @@ function App() {
                 </div>
                 <div className="tournament-meta-grid">
                   <div className="tournament-meta-item"><span className="meta-icon">◷</span><span>{formatDate(t.startAt)}</span></div>
-                  <div className="tournament-meta-item"><span className="meta-icon">♙</span><span>{t.participantsCount ?? 0} участников</span></div>
+                  <div className="tournament-meta-item"><span className="meta-icon">♙</span><span>{t.participantsCount ?? 0}/{t.maxPlayers ?? 50} участников</span></div>
                   <div className="tournament-meta-item"><span className="meta-icon">♜</span><span>{GAME_LABELS[t.gameType]}</span></div>
+                  {(t.waitlistCount || 0) > 0 && <div className="tournament-meta-item"><span className="meta-icon">⌛</span><span>Очередь: {t.waitlistCount}</span></div>}
                 </div>
                 {t.description && <p className="desc tournament-description">{t.description}</p>}
                 <div className="tournament-card-actions">
@@ -711,11 +732,13 @@ function App() {
                   {me?.authenticated && me.role !== 'banned' && canJoin && (
                     t.joined
                       ? <button className="warning-btn action-wide" onClick={() => handleLeave(t.id)}>Вы участник · Выйти</button>
-                      : direct
-                        ? <button className="green-btn action-wide" onClick={() => handleJoin(t.id)}>Участвовать</button>
-                        : t.myRequestStatus === 'pending'
-                          ? <div className="pending-pill action-wide">Заявка отправлена</div>
-                          : <button className="orange-btn action-wide" onClick={() => handleApply(t.id)}>Подать заявку</button>
+                      : t.waitlisted
+                        ? <button className="warning-btn action-wide" onClick={() => handleLeave(t.id)}>Очередь №{t.waitlistPosition || '—'} · Отменить</button>
+                        : direct
+                          ? <button className="green-btn action-wide" onClick={() => handleJoin(t.id)}>Участвовать</button>
+                          : t.myRequestStatus === 'pending'
+                            ? <div className="pending-pill action-wide">Заявка отправлена</div>
+                            : <button className="orange-btn action-wide" onClick={() => handleApply(t.id)}>Подать заявку</button>
                   )}
                   {t.status === 'live' && t.gameType === 'poker' && (t.joined || t.canManage) && <button className="green-btn action-wide" onClick={() => { setLobbyId(null); setGameId(t.id) }}>Сесть за стол</button>}
                 </div>
@@ -808,9 +831,10 @@ function App() {
                         <div className="host-box-v7"><div className="host-label-v7">Хост</div><div className="host-name-v7">{lt.creatorInfo?.firstName || 'Владелец'}</div></div>
                         {me?.authenticated && me.role !== 'banned' && isOpen && (
                           lt.joined ? null
-                            : direct ? <button className="join-btn-v7" onClick={() => handleJoin(lt.id)}>Присоединиться</button>
-                              : lt.myRequestStatus === 'pending' ? <div className="pending-v7">Заявка отправлена</div>
-                                : <button className="join-btn-v7" onClick={() => handleApply(lt.id)}>Присоединиться</button>
+                            : lt.waitlisted ? <div className="pending-v7">Очередь ожидания · место {lt.waitlistPosition || '—'} <button className="small-btn" onClick={() => handleLeave(lt.id)}>Отменить</button></div>
+                              : direct ? <button className="join-btn-v7" onClick={() => handleJoin(lt.id)}>Присоединиться</button>
+                                : lt.myRequestStatus === 'pending' ? <div className="pending-v7">Заявка отправлена</div>
+                                  : <button className="join-btn-v7" onClick={() => handleApply(lt.id)}>Присоединиться</button>
                         )}
                         {isLive && lt.finishRequested && <div className="pending-v7">Завершение после текущей раздачи</div>}
                         {isLive && (lt.joined || lt.canManage) && <button className="join-btn-v7" onClick={() => { setLobbyId(null); setGameId(lt.id) }}>Сесть за стол</button>}
@@ -825,6 +849,8 @@ function App() {
                           <div className="participation-status-v7">Турнир завершён</div>
                         ) : lt.joined ? (
                           <div className="participation-status-v7">✓ Вы участвуете в турнире</div>
+                        ) : lt.waitlisted ? (
+                          <div className="participation-status-v7">Очередь ожидания · место {lt.waitlistPosition || '—'} <button className="small-btn" onClick={() => handleLeave(lt.id)}>Отменить ожидание</button></div>
                         ) : isOpen && !direct ? (
                           lt.myRequestStatus === 'pending' ? <div className="participation-status-v7">Заявка отправлена</div>
                             : <button className="join-btn-v7" onClick={() => handleApply(lt.id)}>Подать заявку</button>

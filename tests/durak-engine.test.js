@@ -43,20 +43,21 @@ test('allows rank-matched throw-ins and lets defender take the cards', () => {
   const attacker = game.players[game.attackerIndex]
   const defender = game.players[game.defenderIndex]
   attacker.hand = [{ id: '6♠', rank: '6', suit: '♠' }, { id: '6♥', rank: '6', suit: '♥' }]
-  defender.hand = [{ id: '7♠', rank: '7', suit: '♠' }]
+  defender.hand = [{ id: '7♠', rank: '7', suit: '♠' }, { id: '8♥', rank: '8', suit: '♥' }]
   game.deck = []
   game.table = []
   game.phase = 'attack'
   game.currentPlayerId = attacker.id
-  game.maxAttackCards = 1
+  game.maxAttackCards = 2
 
   playDurakCard(game, attacker.id, '6♠')
   playDurakCard(game, defender.id, '7♠', 0)
   assert.equal(game.phase, 'throw')
-  // Only one attack card is allowed because the defender began with one card.
-  passDurakTurn(game, attacker.id)
-  assert.equal(game.phase, 'finished')
-  assert.equal(game.loserId, null)
+  playDurakCard(game, attacker.id, '6♥')
+  assert.equal(game.phase, 'defend')
+  takeDurakCards(game, defender.id)
+  assert.equal(defender.hand.length, 5)
+  assert.equal(game.phase, 'attack')
 })
 
 test('take decision is restricted to the defender during defence', () => {

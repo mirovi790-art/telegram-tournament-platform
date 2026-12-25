@@ -42,3 +42,10 @@ test('waitlist is not promoted after registration closes or for private tourname
   const privateTournament = tournament({ visibility: 'private', participants: [11], waitlist: [{ userId: 22 }] })
   assert.equal(promoteFromWaitlist(privateTournament), null)
 })
+
+test('waitlist remains intact when promotion is temporarily disabled', () => {
+  const t = tournament({ participants: [11], waitlist: [{ userId: 22 }, { userId: 33 }] })
+  assert.equal(promoteFromWaitlist(t, { canPromote: () => false }), null)
+  assert.deepEqual(t.waitlist.map((entry) => entry.userId), [22, 33])
+  assert.deepEqual(t.participants, [11])
+})

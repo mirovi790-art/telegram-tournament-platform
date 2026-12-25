@@ -242,7 +242,7 @@ function enrichTournament(t, vid) {
     ...standing,
     prize: prizes.find((item) => Number(item.place) === Number(standing.place))?.reward || null
   })) : null
-  return { ...t, pokerTables: undefined, gameEnabled: isGameEnabled(db.settings, t.gameType), prizes, maxPlayers: t.gameType === 'poker' ? (t.pokerConfig?.maxPlayers || MAX_POKER_TOURNAMENT_PLAYERS) : (t.maxPlayers || 50), joinRequests: undefined, waitlist: undefined, gameState: undefined, pokerStacks: undefined, participantsCount: t.participants.length, participantsInfo: t.participants.map(userInfo), adminsInfo: (t.admins || []).map(userInfo), creatorInfo: userInfo(t.createdBy), joinRequestsCount: jr.length, joinRequestsInfo: cm ? jr.map((r) => ({ ...userInfo(r.userId), createdAt: r.createdAt })) : undefined, waitlistCount: wl.length, waitlistInfo: cm ? wl.map((entry) => ({ ...userInfo(entry.userId), createdAt: entry.createdAt })) : undefined, waitlisted: myWaitIndex >= 0, waitlistPosition: myWaitIndex >= 0 ? myWaitIndex + 1 : null, myRequestStatus: mr ? 'pending' : null, joined: t.participants.includes(vid), canManage: cm, isCreator: t.createdBy === vid, finalStandings }
+  return { ...t, pokerTables: undefined, pokerHistory: undefined, gameEnabled: isGameEnabled(db.settings, t.gameType), prizes, maxPlayers: t.gameType === 'poker' ? (t.pokerConfig?.maxPlayers || MAX_POKER_TOURNAMENT_PLAYERS) : (t.maxPlayers || 50), joinRequests: undefined, waitlist: undefined, gameState: undefined, pokerStacks: undefined, participantsCount: t.participants.length, participantsInfo: t.participants.map(userInfo), adminsInfo: (t.admins || []).map(userInfo), creatorInfo: userInfo(t.createdBy), joinRequestsCount: jr.length, joinRequestsInfo: cm ? jr.map((r) => ({ ...userInfo(r.userId), createdAt: r.createdAt })) : undefined, waitlistCount: wl.length, waitlistInfo: cm ? wl.map((entry) => ({ ...userInfo(entry.userId), createdAt: entry.createdAt })) : undefined, waitlisted: myWaitIndex >= 0, waitlistPosition: myWaitIndex >= 0 ? myWaitIndex + 1 : null, myRequestStatus: mr ? 'pending' : null, joined: t.participants.includes(vid), canManage: cm, isCreator: t.createdBy === vid, finalStandings }
 }
 function resolveUserQuery(rq) {
   const q = String(rq || '').trim(); if (!q) return null
@@ -740,6 +740,28 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ok: true, gameState: getWheelPublicState(t.gameState) })
         } catch (error) { return sendMutationError(res, error, 'Не удалось прокрутить колесо') }
       }
+      const phm = pathname.match(/^\\/api\\/tournaments\\/([^/]+)\\/poker\\/history$/)
+      if (phm && req.method === 'GET') {
+        const t = db.tournaments.find((item) => item.id === decodeURIComponent(phm[1]) && !item.archivedAt)
+        if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (t.gameType !== 'poker') return sendJson(res, 400, { error: 'История доступна только для покера' })
+        if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const rawLimit = Number(urlObj.searchParams.get('limit') || 50)
+        const limit = Number.isSafeInteger(rawLimit) ? Math.max(1, Math.min(100, rawLimit)) : 50
+        const tableId = String(urlObj.searchParams.get('tableId') || '').trim()
+        const allHands = Array.isArray(t.pokerHistory) ? t.pokerHistory : []
+        const filtered = tableId ? allHands.filter((hand) => hand.tableId === tableId) : allHands
+        const hands = filtered.slice(0, limit).map((hand) => ({
+          ...hand,
+          players: (hand.players || []).map((player) => ({ ...userInfo(Number(player.id)), ...player })),
+          actions: (hand.actions || []).map((action) => ({
+            ...action,
+            player: userInfo(Number(action.playerId)),
+          })),
+        }))
+        return sendJson(res, 200, { hands, total: filtered.length, hasMore: filtered.length > hands.length })
+      }
+
       const psm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
       if (psm && req.method === 'GET') {
         const id = decodeURIComponent(psm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })

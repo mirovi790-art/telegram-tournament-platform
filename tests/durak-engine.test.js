@@ -60,6 +60,25 @@ test('allows rank-matched throw-ins and lets defender take the cards', () => {
   assert.equal(game.phase, 'attack')
 })
 
+test('passing after all cards are defended closes the attack round', () => {
+  const game = createDurakGame([11, 22], { randomInt: () => 0 })
+  const attacker = game.players[game.attackerIndex]
+  const defender = game.players[game.defenderIndex]
+  attacker.hand = [{ id: '6♠', rank: '6', suit: '♠' }, { id: '9♦', rank: '9', suit: '♦' }]
+  defender.hand = [{ id: '7♠', rank: '7', suit: '♠' }, { id: '8♥', rank: '8', suit: '♥' }]
+  game.deck = []
+  game.table = []
+  game.phase = 'attack'
+  game.currentPlayerId = attacker.id
+  game.maxAttackCards = 2
+  playDurakCard(game, attacker.id, '6♠')
+  playDurakCard(game, defender.id, '7♠', 0)
+  assert.equal(game.phase, 'throw')
+  passDurakTurn(game, attacker.id)
+  assert.equal(game.phase, 'attack')
+  assert.equal(game.table.length, 0)
+})
+
 test('take decision is restricted to the defender during defence', () => {
   const game = createDurakGame([11, 22], { randomInt: () => 0 })
   const attacker = game.players[game.attackerIndex]

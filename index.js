@@ -336,7 +336,7 @@ const server = http.createServer(async (req, res) => {
         const capacity = tournamentCapacity(t, MAX_POKER_PLAYERS)
         const promotedIds = []
         while (t.participants.length < capacity && t.waitlist.length) {
-          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
+          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => isGameEnabled(db.settings, t.gameType) && !db.banned.includes(uid) })
           if (!promotedId) break
           promotedIds.push(promotedId)
         }
@@ -380,6 +380,7 @@ const server = http.createServer(async (req, res) => {
         if (!cm) return sendJson(res, 403, { error: 'Нет прав' })
         if (t.status !== 'open' && t.status !== 'scheduled') return sendJson(res, 400, { error: 'Регистрация уже закрыта' })
         const maxPlayers = t.gameType === 'poker' ? MAX_POKER_PLAYERS : Number(t.maxPlayers) || 50
+        if (act === 'approve' && !isGameEnabled(db.settings, t.gameType)) return sendJson(res, 400, { error: 'Регистрация в этот игровой режим временно отключена' })
         if (act === 'approve' && !t.participants.includes(tid) && t.participants.length >= maxPlayers) return sendJson(res, 400, { error: 'Нет свободных мест' })
         t.joinRequests = (t.joinRequests || []).filter((r) => r.userId !== tid)
         if (act === 'approve') { if (!t.participants.includes(tid)) t.participants.push(tid); logAudit(user.id, 'tournament.request.approve', { tournamentId: id, targetId: tid }) }

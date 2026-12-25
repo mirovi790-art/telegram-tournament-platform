@@ -100,12 +100,12 @@ if (process.env.DATABASE_URL) {
   })
   const initialized = await postgresStore.initialize(db)
   db = initialized.state
-  if (initialized.migratedFromJson && fs.existsSync(DATA_FILE)) {
-    const backupFile = `${DATA_FILE}.pre-postgres.bak`
-    if (!fs.existsSync(backupFile)) {
-      try { fs.copyFileSync(DATA_FILE, backupFile, fs.constants.COPYFILE_EXCL) }
-      catch (error) { console.error('Не удалось создать дополнительную копию data.json:', error) }
-    }
+  const backupFile = `${DATA_FILE}.pre-postgres.bak`
+  if (fs.existsSync(DATA_FILE) && !fs.existsSync(backupFile)) {
+    try { fs.copyFileSync(DATA_FILE, backupFile, fs.constants.COPYFILE_EXCL) }
+    catch (error) { console.error('Не удалось создать дополнительную копию data.json:', error) }
+  }
+  if (initialized.migratedFromJson) {
     console.log('Данные из data.json импортированы в PostgreSQL.')
   } else {
     console.log('Загружено актуальное состояние из PostgreSQL.')

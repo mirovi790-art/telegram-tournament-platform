@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
 import { canViewTournament } from './security.js'
 import { canCreateTournament, getUserRole } from './roles.js'
+import { startScheduledTournament } from './schedule.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
 
@@ -30,7 +31,7 @@ loadLocalEnv()
 
 const OWNER_ID = 7883953756
 const OWNER_USERNAME = 'Dimo0nchik'
-const WEBAPP_URL = process.env.WEBAPP_URL || 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=10'
+const WEBAPP_URL = process.env.WEBAPP_URL || 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=11'
 const BOT_TOKEN = String(process.env.BOT_TOKEN || '').trim()
 const TURN_TIME_MS = 60_000
 if (!BOT_TOKEN) {
@@ -127,6 +128,20 @@ setInterval(() => {
   let changed = false
   const now = Date.now()
   for (const tournament of db.tournaments) {
+    if (tournament.status === 'scheduled') {
+      try {
+        if (startScheduledTournament(tournament, { now, userExists: (pid) => !!db.users[pid] })) {
+          logAudit(tournament.createdBy || OWNER_ID, 'tournament.auto_start', { tournamentId: tournament.id, gameType: tournament.gameType, status: tournament.status })
+          changed = true
+          if (tournament.status === 'live') continue
+        }
+      } catch (error) {
+        console.error(`Не удалось автоматически запустить турнир ${tournament.id}:`, error)
+        tournament.status = 'open'
+        logAudit(tournament.createdBy || OWNER_ID, 'tournament.auto_start_failed', { tournamentId: tournament.id })
+        changed = true
+      }
+    }
     if (tournament.gameType === 'poker' && tournament.status === 'live') {
       try {
         if (maybeAutoStartPoker(tournament, (pid) => !!db.users[pid], OWNER_ID, now, userInfo)) {
@@ -137,6 +152,7 @@ setInterval(() => {
         console.error(`Ошибка автоматического хода турнира ${tournament.id}:`, error)
       }
     }
+    if (tournament.gameType !== 'poker') continue
     const game = tournament.gameState
     if (!game || game.phase === 'finished' || !game.currentPlayerId) continue
     if (now - Number(game.turnStartedAt || now) > TURN_TIME_MS) {
@@ -152,7 +168,7 @@ setInterval(() => {
       }
     }
   }
-  if (changed) commit('poker')
+  if (changed) commit('tournaments')
 }, 1000)
 
 function sendJson(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)) }
@@ -211,7 +227,17 @@ const server = http.createServer(async (req, res) => {
         const gt = ['poker', 'durak', 'wheel'].includes(b.gameType) ? b.gameType : 'wheel'; const vis = b.visibility === 'private' ? 'private' : 'public'
         const parsedStart = b.startAt ? new Date(b.startAt) : new Date()
         if (Number.isNaN(parsedStart.getTime())) return sendJson(res, 400, { error: 'Некорректная дата начала турнира' })
-        const t = { id: crypto.randomUUID(), title, description: String(b.description || '').trim(), rules: '', gameType: gt, status: parsedStart.getTime() > Date.now() ? 'scheduled' : 'open', visibility: vis, joinRequests: [], startAt: parsedStart.toISOString(), endAt: null, createdBy: user.id, admins: [], participants: [], createdAt: new Date().toISOString(), maxPlayers: gt === 'poker' ? MAX_POKER_PLAYERS : gt === 'durak' ? 6 : 50, pokerConfig: { startingStack: 1000, smallBlind: 10, bigBlind: 20, maxPlayers: MAX_POKER_PLAYERS }, pokerStacks: null, gameState: null, finalStandings: null }
+        const rawPokerConfig = b.pokerConfig && typeof b.pokerConfig === 'object' ? b.pokerConfig : {}
+        const pokerConfig = {
+          startingStack: rawPokerConfig.startingStack == null ? 1000 : Number(rawPokerConfig.startingStack),
+          smallBlind: rawPokerConfig.smallBlind == null ? 10 : Number(rawPokerConfig.smallBlind),
+          bigBlind: rawPokerConfig.bigBlind == null ? 20 : Number(rawPokerConfig.bigBlind),
+          maxPlayers: MAX_POKER_PLAYERS
+        }
+        if (gt === 'poker' && (!Number.isSafeInteger(pokerConfig.startingStack) || pokerConfig.startingStack < 1 || pokerConfig.startingStack > 1000000 || !Number.isSafeInteger(pokerConfig.smallBlind) || pokerConfig.smallBlind < 1 || pokerConfig.smallBlind > 1000000 || !Number.isSafeInteger(pokerConfig.bigBlind) || pokerConfig.bigBlind < 2 || pokerConfig.bigBlind > 1000000 || pokerConfig.smallBlind >= pokerConfig.bigBlind)) {
+          return sendJson(res, 400, { error: 'Проверьте стек и блайнды: все значения должны быть целыми положительными числами, малый блайнд меньше большого' })
+        }
+        const t = { id: crypto.randomUUID(), title, description: String(b.description || '').trim(), rules: '', gameType: gt, status: parsedStart.getTime() > Date.now() ? 'scheduled' : 'open', visibility: vis, joinRequests: [], startAt: parsedStart.toISOString(), endAt: null, createdBy: user.id, admins: [], participants: [], createdAt: new Date().toISOString(), maxPlayers: gt === 'poker' ? MAX_POKER_PLAYERS : gt === 'durak' ? 6 : 50, pokerConfig, pokerStacks: null, gameState: null, finalStandings: null }
         db.tournaments.unshift(t); logAudit(user.id, 'tournament.create', { tournamentId: t.id, title }); commit('tournaments'); return sendJson(res, 201, { tournament: enrichTournament(t, user.id) })
       }
       const stm = pathname.match(/^\/api\/tournaments\/([^/]+)\/status$/)
@@ -513,7 +539,7 @@ const server = http.createServer(async (req, res) => {
 const PORT = Number(process.env.PORT) || 3000
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`HTTP server started on port ${PORT}`)
-  console.log(`Mini App version: v9`)
+  console.log(`Mini App version: v11`)
   console.log(`Владелец: ${OWNER_USERNAME} (${OWNER_ID})`)
 })
 

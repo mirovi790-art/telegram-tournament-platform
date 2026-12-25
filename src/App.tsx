@@ -37,11 +37,11 @@ interface OwnerStatistics {
 }
 interface AuditEntry { id: string; actorId: number; action: string; details: Record<string, any>; createdAt: string }
 interface LobbyLeaderboardEntry extends ParticipantInfo { stack: number; status: 'active' | 'folded' | 'eliminated' }
-interface LobbyTable { id: string; name: string; status: string; playersCount: number; maxSeats: number; smallBlind: number; bigBlind: number }
+interface LobbyTable { id: string; name: string; status: string; playersCount: number; maxSeats: number; smallBlind: number; bigBlind: number; finalTable?: boolean }
 interface LobbyData { tournament: Tournament; tables: LobbyTable[]; leaderboard: LobbyLeaderboardEntry[]; pokerConfig: { startingStack: number; smallBlind: number; bigBlind: number }; activeHand: { handNumber: number; phase: string; pot: number; currentPlayerId: number | null } | null; remainingWithChips: number }
 interface LastAction { type: 'check' | 'call' | 'raise' | 'fold'; amount?: number; allIn?: boolean }
 interface PokerPlayer extends ParticipantInfo { stack: number; bet: number; folded: boolean; cards: string[] | null; allIn?: boolean; isCurrent: boolean; isDealer: boolean; isSB: boolean; isBB: boolean; lastAction?: LastAction | null; canRaise?: boolean }
-interface PokerState { phase: string; communityCards: string[]; pot: number; currentBet: number; minRaiseTo?: number; currentPlayerId: number | null; turnStartedAt: number; turnLimitMs: number; smallBlind: number; bigBlind: number; winners: number[]; winAmounts: Record<string, number>; handNames: Record<string, string>; handNumber: number; finishedAt: number | null; myCards: string[]; myTurn: boolean; myFolded: boolean; myAllIn?: boolean; myBet?: number; remainingWithChips?: number; totalParticipants?: number; players: PokerPlayer[] }
+interface PokerState { phase: string; communityCards: string[]; pot: number; currentBet: number; minRaiseTo?: number; tableId?: string; tableName?: string; tableIndex?: number; tableCount?: number; finalTable?: boolean; currentPlayerId: number | null; turnStartedAt: number; turnLimitMs: number; smallBlind: number; bigBlind: number; winners: number[]; winAmounts: Record<string, number>; handNames: Record<string, string>; handNumber: number; finishedAt: number | null; myCards: string[]; myTurn: boolean; myFolded: boolean; myAllIn?: boolean; myBet?: number; remainingWithChips?: number; totalParticipants?: number; players: PokerPlayer[] }
 interface DurakCard { id: string; rank: string; suit: string }
 interface DurakState {
   gameType: 'durak'; phase: 'attack' | 'defend' | 'throw' | 'finished'; currentPlayerId: number | null
@@ -134,16 +134,11 @@ function seatPosV7(idx: number, total: number): { left: string; top: string } {
   }
   if (total <= 0) return { left: '50%', top: '7%' }
   if (total <= 5) return positions[total][idx] || positions[total][0]
-  const fullTable = [
-    { left: '50%', top: '6%' },
-    { left: '15%', top: '22%' },
-    { left: '85%', top: '22%' },
-    { left: '12%', top: '49%' },
-    { left: '88%', top: '49%' },
-    { left: '23%', top: '76%' },
-    { left: '77%', top: '76%' },
-  ]
-  return fullTable[idx % fullTable.length]
+  const angle = -Math.PI / 2 + (Math.PI * 2 * idx) / total
+  return {
+    left: `${50 + 34 * Math.cos(angle)}%`,
+    top: `${50 + 36 * Math.sin(angle)}%`,
+  }
 }
 
 function PokerFullscreen({ tournament, pokerState, myId, tick, canModerate, onExit, onAction, onKick, onBan, onMute, onError }: {
@@ -202,7 +197,7 @@ function PokerFullscreen({ tournament, pokerState, myId, tick, canModerate, onEx
 
           <div className="poker-center-v7">
             <div className="pc-title">{tournament.title}</div>
-            <div className="pc-table">Стол #1</div>
+            <div className="pc-table">{pokerState?.tableName || 'Стол №1'}</div>
             <div className="pc-playing">В игре: {remChips} из {totalP}</div>
           </div>
 

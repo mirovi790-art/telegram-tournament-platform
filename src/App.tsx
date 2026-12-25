@@ -427,6 +427,12 @@ function App() {
           ])
           setTournaments(l.tournaments)
           setAnnouncements(a.announcements)
+          if (meData.isOwner) {
+            try {
+              const settingsData = await apiFetch<{ settings: PlatformSettings }>('/api/owner/game-settings')
+              setPlatformSettings(settingsData.settings)
+            } catch {}
+          }
         } else {
           setTournaments([])
           setAnnouncements([])

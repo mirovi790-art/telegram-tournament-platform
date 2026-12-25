@@ -50,8 +50,16 @@ test('opens legacy poker tournament with more participants than a supported tabl
   assert.equal(tournament.gameState, undefined)
 })
 
-test('ignores game types without an implemented scheduled launch', () => {
-  const tournament = pokerTournament({ gameType: 'wheel' })
+test('starts a wheel tournament at the scheduled time with its registered players', () => {
+  const tournament = pokerTournament({ gameType: 'wheel', participants: [11, 22] })
+  assert.equal(startScheduledTournament(tournament, { now: Date.parse('2026-12-25T10:00:00.000Z'), randomInt: () => 0 }), true)
+  assert.equal(tournament.status, 'live')
+  assert.equal(tournament.gameState.gameType, 'wheel')
+  assert.equal(tournament.gameState.phase, 'active')
+})
+
+test('keeps scheduled wheel open when fewer than two players have joined', () => {
+  const tournament = pokerTournament({ gameType: 'wheel', participants: [11] })
   assert.equal(startScheduledTournament(tournament, { now: Date.parse('2026-12-25T10:00:00.000Z') }), false)
   assert.equal(tournament.status, 'scheduled')
 })

@@ -61,7 +61,7 @@ function loadDb() {
         }
         return t
       })
-      const restored = { ...defaultDb(), ...p, users: p.users || {}, tournaments, banned: p.banned || [], globalAdmins: Array.isArray(p.globalAdmins) ? [...new Set(p.globalAdmins.map(Number).filter(Number.isSafeInteger))] : [], muted: p.muted || [], announcements: p.announcements || [], auditLog: p.auditLog || [] }
+      const restored = { ...defaultDb(), ...p, users: p.users || {}, tournaments, banned: p.banned || [], globalAdmins: Array.isArray(p.globalAdmins) ? [...new Set(p.globalAdmins.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0 && id !== OWNER_ID))] : [], muted: p.muted || [], announcements: p.announcements || [], auditLog: p.auditLog || [] }
       if (recoveredPrematureResults) fs.writeFileSync(DATA_FILE, JSON.stringify(restored, null, 2), 'utf-8')
       return restored
     }
@@ -468,7 +468,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (pathname === '/api/owner/users' && req.method === 'GET') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
-        const q = (urlObj.searchParams.get('q') || '').trim().toLowerCase(); let list = Object.values(db.users)
+        const q = (urlObj.searchParams.get('q') || '').trim().toLowerCase(); if (/^\\d+$/.test(q)) resolveUserQuery(q); let list = Object.values(db.users)
         if (q) { const uq = q.replace(/^@/, ''); list = list.filter((u) => String(u.id).includes(uq) || (u.username || '').toLowerCase().includes(uq) || `${u.firstName || ''} ${u.lastName || ''}`.toLowerCase().includes(q)) }
         list = list.sort((a, b) => (b.lastSeenAt || '').localeCompare(a.lastSeenAt || '')).slice(0, 40)
         return sendJson(res, 200, { users: list.map((u) => ({ id: u.id, firstName: u.firstName || `Игрок #${String(u.id).slice(-4)}`, lastName: u.lastName || '', username: u.username || '', photoUrl: u.photoUrl || '', banned: db.banned.includes(u.id), muted: (db.muted || []).includes(u.id), globalAdmin: (db.globalAdmins || []).includes(u.id), isOwner: u.id === OWNER_ID })) })
@@ -478,7 +478,7 @@ const server = http.createServer(async (req, res) => {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
         const tid = Number(decodeURIComponent(bm[1])); if (!tid) return sendJson(res, 400, { error: 'Неверный ID' }); if (tid === OWNER_ID) return sendJson(res, 400, { error: 'Владельца нельзя' })
         const b = await readJsonBody(req); const banned = !!b.banned
-        if (banned) { if (!db.banned.includes(tid)) db.banned.push(tid); logAudit(user.id, 'user.ban', { targetId: tid }) } else { db.banned = db.banned.filter((x) => x !== tid); logAudit(user.id, 'user.unban', { targetId: tid }) }
+        if (banned) { if (!db.banned.includes(tid)) db.banned.push(tid); db.globalAdmins = (db.globalAdmins || []).filter((id) => id !== tid); for (const tournament of db.tournaments) tournament.admins = (tournament.admins || []).filter((id) => id !== tid); logAudit(user.id, 'user.ban', { targetId: tid }) } else { db.banned = db.banned.filter((x) => x !== tid); logAudit(user.id, 'user.unban', { targetId: tid }) }
         commit('users'); return sendJson(res, 200, { ok: true })
       }
       const mm = pathname.match(/^\/api\/owner\/users\/([^/]+)\/mute$/)

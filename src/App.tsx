@@ -947,6 +947,9 @@ function App() {
             {selectedTournament.canManage && selectedTournament.joinRequestsInfo && selectedTournament.joinRequestsInfo.length > 0 && (
               <div className="requests-box"><p><strong>Заявки:</strong></p><div className="participants-list">{selectedTournament.joinRequestsInfo.map((r) => <div key={r.id} className="participant-row"><Avatar photoUrl={r.photoUrl} name={r.firstName} size={26} /><div style={{ flex: 1 }}><p><strong>{r.firstName}</strong></p></div><div className="row-gap"><button className="small-btn approve" onClick={() => handleApprove(selectedTournament.id, r.id)}>✓</button><button className="small-btn danger" onClick={() => handleReject(selectedTournament.id, r.id)}>✕</button></div></div>)}</div></div>
             )}
+            {selectedTournament.canManage && selectedTournament.waitlistInfo && selectedTournament.waitlistInfo.length > 0 && (
+              <div className="requests-box"><p><strong>Очередь ожидания ({selectedTournament.waitlistInfo.length}):</strong></p><div className="participants-list">{selectedTournament.waitlistInfo.map((p, index) => <div key={p.id} className="participant-row"><span className="badge badge-purple">#{index + 1}</span><Avatar photoUrl={p.photoUrl} name={p.firstName} size={26} /><div style={{ flex: 1 }}><p><strong>{p.firstName}</strong></p><p className="hint">{p.username ? '@' + p.username : 'ID ' + p.id}</p></div></div>)}</div></div>
+            )}
 
             {selectedTournament.canManage && (
               <div className="manage-box"><div className="row-gap wrap">

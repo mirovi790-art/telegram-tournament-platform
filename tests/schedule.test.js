@@ -70,3 +70,19 @@ test('archived scheduled tournaments do not auto-start', () => {
   assert.equal(tournament.status, 'scheduled')
   assert.equal(tournament.gameState, undefined)
 })
+
+test('disabled game modes remain scheduled until re-enabled', () => {
+  const tournament = pokerTournament()
+  const disabled = { poker: false, durak: true, wheel: true }
+  assert.equal(startScheduledTournament(tournament, {
+    now: Date.parse('2026-12-25T10:01:00.000Z'),
+    enabledGames: disabled
+  }), false)
+  assert.equal(tournament.status, 'scheduled')
+  assert.equal(tournament.gameState, undefined)
+  assert.equal(startScheduledTournament(tournament, {
+    now: Date.parse('2026-12-25T10:01:00.000Z'),
+    enabledGames: { ...disabled, poker: true }
+  }), true)
+  assert.equal(tournament.status, 'live')
+})

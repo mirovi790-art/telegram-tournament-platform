@@ -6,6 +6,7 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
 import { canViewTournament } from './security.js'
+import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -206,10 +207,10 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/tournaments' && req.method === 'POST') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
         const b = await readJsonBody(req); const title = String(b.title || '').trim(); if (!title) return sendJson(res, 400, { error: 'Укажите название' })
-        const gt = b.gameType === 'poker' ? 'poker' : 'wheel'; const vis = b.visibility === 'private' ? 'private' : 'public'
+        const gt = ['poker', 'durak', 'wheel'].includes(b.gameType) ? b.gameType : 'wheel'; const vis = b.visibility === 'private' ? 'private' : 'public'
         const parsedStart = b.startAt ? new Date(b.startAt) : new Date()
         if (Number.isNaN(parsedStart.getTime())) return sendJson(res, 400, { error: 'Некорректная дата начала турнира' })
-        const t = { id: crypto.randomUUID(), title, description: String(b.description || '').trim(), rules: '', gameType: gt, status: parsedStart.getTime() > Date.now() ? 'scheduled' : 'open', visibility: vis, joinRequests: [], startAt: parsedStart.toISOString(), endAt: null, createdBy: user.id, admins: [], participants: [], createdAt: new Date().toISOString(), maxPlayers: gt === 'poker' ? MAX_POKER_PLAYERS : 50, pokerConfig: { startingStack: 1000, smallBlind: 10, bigBlind: 20, maxPlayers: MAX_POKER_PLAYERS }, pokerStacks: null, gameState: null, finalStandings: null }
+        const t = { id: crypto.randomUUID(), title, description: String(b.description || '').trim(), rules: '', gameType: gt, status: parsedStart.getTime() > Date.now() ? 'scheduled' : 'open', visibility: vis, joinRequests: [], startAt: parsedStart.toISOString(), endAt: null, createdBy: user.id, admins: [], participants: [], createdAt: new Date().toISOString(), maxPlayers: gt === 'poker' ? MAX_POKER_PLAYERS : gt === 'durak' ? 6 : 50, pokerConfig: { startingStack: 1000, smallBlind: 10, bigBlind: 20, maxPlayers: MAX_POKER_PLAYERS }, pokerStacks: null, gameState: null, finalStandings: null }
         db.tournaments.unshift(t); logAudit(user.id, 'tournament.create', { tournamentId: t.id, title }); commit('tournaments'); return sendJson(res, 201, { tournament: enrichTournament(t, user.id) })
       }
       const stm = pathname.match(/^\/api\/tournaments\/([^/]+)\/status$/)
@@ -225,6 +226,10 @@ const server = http.createServer(async (req, res) => {
         if (b.status === 'live') {
           if (t.status === 'live') return sendJson(res, 409, { error: 'Турнир уже запущен' })
           if (t.status !== 'open' && t.status !== 'scheduled') return sendJson(res, 400, { error: 'Сначала откройте регистрацию' })
+          if (t.gameType === 'durak') {
+            if (t.participants.length < 2 || t.participants.length > 6) return sendJson(res, 400, { error: 'Для запуска «Дурака» нужно от 2 до 6 участников' })
+            try { t.gameState = createDurakGame(t.participants) } catch (error) { return sendJson(res, 400, { error: error.message || 'Не удалось начать игру' }) }
+          }
           if (t.gameType === 'poker') {
             normalizePokerConfig(t)
             if (t.participants.length < 2) return sendJson(res, 400, { error: 'Для запуска покера нужно минимум 2 участника' })
@@ -236,6 +241,7 @@ const server = http.createServer(async (req, res) => {
           }
           t.status = 'live'
         } else if (b.status === 'finished') {
+          if (t.gameType === 'durak' && t.status === 'live' && t.gameState?.phase !== 'finished') return sendJson(res, 400, { error: 'Игра ещё не завершена. Используйте отмену турнира для досрочной остановки.' })
           if (t.gameType === 'poker') {
             if (!t.gameState || !Number(t.gameState.handNumber)) return sendJson(res, 400, { error: 'Турнир ещё не начался. Для остановки используйте отмену.' })
             if (t.gameState.phase !== 'finished') {
@@ -361,6 +367,39 @@ const server = http.createServer(async (req, res) => {
         const sc = gs && gs.players ? Object.keys(gs.players).length : t.participants.filter((pid) => (t.pokerStacks?.[pid] ?? t.pokerConfig.startingStack) > 0).length
         const tables = [{ id: 'table-1', name: 'Стол №1', status: t.status === 'live' ? (gs && gs.phase !== 'finished' ? 'hand_in_progress' : 'active') : 'waiting', playersCount: sc, maxSeats: pokerConfig.maxPlayers, smallBlind: pokerConfig.smallBlind, bigBlind: pokerConfig.bigBlind }]
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id), tables, leaderboard: lb, pokerConfig, maxPlayers: pokerConfig.maxPlayers, activeHand: gs ? { handNumber: gs.handNumber || 1, phase: gs.phase, pot: gs.pot, currentPlayerId: gs.currentPlayerId } : null, remainingWithChips: t.participants.filter((pid) => (stacks[pid] ?? 0) > 0).length })
+      }
+      const dsm = pathname.match(/^\/api\/tournaments\/([^/]+)\/durak\/state$/)
+      if (dsm && req.method === 'GET') {
+        const id = decodeURIComponent(dsm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (t.gameType !== 'durak') return sendJson(res, 400, { error: 'Это не турнир по «Дураку»' })
+        return sendJson(res, 200, { gameState: t.gameState ? getDurakPublicState(t.gameState, user.id) : null })
+      }
+      const dam = pathname.match(/^\/api\/tournaments\/([^/]+)\/durak\/action$/)
+      if (dam && req.method === 'POST') {
+        const id = decodeURIComponent(dam[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!t.participants.includes(user.id)) return sendJson(res, 403, { error: 'Вы не участник этого турнира' })
+        if (t.gameType !== 'durak') return sendJson(res, 400, { error: 'Это не турнир по «Дураку»' })
+        if (t.status !== 'live' || !t.gameState) return sendJson(res, 400, { error: 'Игра не запущена' })
+        const b = await readJsonBody(req)
+        try {
+          if (b.action === 'play') playDurakCard(t.gameState, user.id, String(b.cardId || ''), b.targetIndex == null ? null : Number(b.targetIndex))
+          else if (b.action === 'pass') passDurakTurn(t.gameState, user.id)
+          else if (b.action === 'take') takeDurakCards(t.gameState, user.id)
+          else return sendJson(res, 400, { error: 'Неизвестное действие' })
+          if (t.gameState.phase === 'finished') {
+            t.status = 'finished'
+            t.endAt = new Date().toISOString()
+            const winners = t.gameState.winnerIds || []
+            t.finalStandings = winners.map((pid) => ({ ...userInfo(pid), stack: 0, place: 1 }))
+            if (t.gameState.loserId != null) t.finalStandings.push({ ...userInfo(t.gameState.loserId), stack: 0, place: winners.length + 1 })
+            logAudit(user.id, 'durak.finish', { tournamentId: t.id, loserId: t.gameState.loserId })
+          }
+          logAudit(user.id, 'durak.action', { tournamentId: t.id, action: b.action })
+          commit('durak')
+          return sendJson(res, 200, { ok: true, gameState: getDurakPublicState(t.gameState, user.id) })
+        } catch (error) { return sendJson(res, 400, { error: error.message || 'Действие не выполнено' }) }
       }
       const psm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
       if (psm && req.method === 'GET') {

@@ -9,7 +9,7 @@ interface FinalStanding extends ParticipantInfo { stack?: number; place?: number
 interface JoinRequestInfo extends ParticipantInfo { createdAt: string }
 interface Tournament {
   id: string; title: string; description: string; rules: string
-  gameType: 'wheel' | 'poker'; status: 'draft' | 'scheduled' | 'open' | 'live' | 'finished' | 'cancelled'
+  gameType: 'wheel' | 'poker' | 'durak'; status: 'draft' | 'scheduled' | 'open' | 'live' | 'finished' | 'cancelled'
   visibility?: 'public' | 'private'
   joinRequestsCount?: number; joinRequestsInfo?: JoinRequestInfo[]; myRequestStatus?: string | null; finishRequested?: boolean
   startAt: string; endAt: string | null; createdBy: number; admins: number[]; participants: number[]; createdAt: string
@@ -25,11 +25,18 @@ interface LobbyData { tournament: Tournament; tables: LobbyTable[]; leaderboard:
 interface LastAction { type: 'check' | 'call' | 'raise' | 'fold'; amount?: number; allIn?: boolean }
 interface PokerPlayer extends ParticipantInfo { stack: number; bet: number; folded: boolean; cards: string[] | null; allIn?: boolean; isCurrent: boolean; isDealer: boolean; isSB: boolean; isBB: boolean; lastAction?: LastAction | null; canRaise?: boolean }
 interface PokerState { phase: string; communityCards: string[]; pot: number; currentBet: number; minRaiseTo?: number; currentPlayerId: number | null; turnStartedAt: number; turnLimitMs: number; smallBlind: number; bigBlind: number; winners: number[]; winAmounts: Record<string, number>; handNames: Record<string, string>; handNumber: number; finishedAt: number | null; myCards: string[]; myTurn: boolean; myFolded: boolean; myAllIn?: boolean; myBet?: number; remainingWithChips?: number; totalParticipants?: number; players: PokerPlayer[] }
+interface DurakCard { id: string; rank: string; suit: string }
+interface DurakState {
+  gameType: 'durak'; phase: 'attack' | 'defend' | 'throw' | 'finished'; currentPlayerId: number | null
+  players: { id: number; cardsCount: number; hand?: DurakCard[] }[]
+  table: { attack: DurakCard; defense: DurakCard | null }[]
+  trumpCard: DurakCard; trumpSuit: string; deckCount: number; winnerIds: number[]; loserId: number | null
+}
 interface ConfirmState { open: boolean; title: string; message: string; onConfirm: () => void | Promise<void> }
 
-const APP_VERSION = 'v10'
+const APP_VERSION = 'v11'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
-const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо', poker: 'Покер' }
+const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо', poker: 'Покер', durak: 'Дурак' }
 const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён' }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -341,11 +348,13 @@ function App() {
   const [lobbyTab, setLobbyTab] = useState<'tournaments' | 'players'>('tournaments')
   const [gameId, setGameId] = useState<string | null>(null)
   const [pokerState, setPokerState] = useState<PokerState | null>(null)
+  const [durakState, setDurakState] = useState<DurakState | null>(null)
+  const [durakTargetIndex, setDurakTargetIndex] = useState<number | null>(null)
   const [tick, setTick] = useState(Date.now())
   const [standingsId, setStandingsId] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [newTitle, setNewTitle] = useState('')
-  const [newType, setNewType] = useState<'wheel' | 'poker'>('wheel')
+  const [newType, setNewType] = useState<'wheel' | 'poker' | 'durak'>('wheel')
   const [newDesc, setNewDesc] = useState('')
   const [newStartDate, setNewStartDate] = useState('')
   const [newStartTime, setNewStartTime] = useState('')
@@ -436,6 +445,8 @@ function App() {
 
   useEffect(() => {
     if (!gameId) { setPokerState(null); return }
+    const tournament = tournaments.find((item) => item.id === gameId)
+    if (tournament && tournament.gameType !== 'poker') { setPokerState(null); return }
     let alive = true
     let inFlight = false
     const poll = async () => {
@@ -451,7 +462,28 @@ function App() {
     void poll()
     const timer = setInterval(() => { void poll() }, 1200)
     return () => { alive = false; clearInterval(timer) }
-  }, [gameId])
+  }, [gameId, tournaments])
+
+  useEffect(() => {
+    if (!gameId) { setDurakState(null); return }
+    const tournament = tournaments.find((item) => item.id === gameId)
+    if (tournament?.gameType !== 'durak') { setDurakState(null); return }
+    let alive = true
+    let inFlight = false
+    const poll = async () => {
+      if (!alive || inFlight || document.hidden) return
+      inFlight = true
+      try {
+        const data = await apiFetch<{ gameState: DurakState | null }>(`/api/tournaments/${encodeURIComponent(gameId)}/durak/state`)
+        if (alive) setDurakState(data.gameState)
+      } catch (e: any) {
+        if (alive && e?.message) setError(e.message)
+      } finally { inFlight = false }
+    }
+    void poll()
+    const timer = setInterval(() => { void poll() }, 1200)
+    return () => { alive = false; clearInterval(timer) }
+  }, [gameId, tournaments])
 
   useEffect(() => { if (!pokerState || pokerState.phase === 'finished') return; const id = setInterval(() => setTick(Date.now()), 250); return () => clearInterval(id) }, [pokerState])
 
@@ -460,7 +492,10 @@ function App() {
     const t = tournaments.find((x) => x.id === gameId)
     if (!t) return
     if (t.status === 'finished' || t.status === 'cancelled') {
-      const tid = gameId; setGameId(null); setPokerState(null); setLobbyId(tid); setLobbyTab('tournaments'); showTempNotice('Турнир завершён')
+      const tid = gameId; setGameId(null); setPokerState(null); setDurakState(null)
+      if (t.gameType === 'poker') { setLobbyId(tid); setLobbyTab('tournaments') }
+      else { setSelectedId(tid) }
+      showTempNotice('Турнир завершён')
     }
   }, [tournaments, gameId])
 
@@ -506,6 +541,17 @@ function App() {
   const handleCreateAnn = async (e: React.FormEvent) => { e.preventDefault(); if (!annText.trim()) return; try { setError(null); await apiFetch('/api/announcements', { method: 'POST', body: JSON.stringify({ text: annText.trim() }) }); setAnnText(''); showTempNotice('Опубликовано'); await loadData(true) } catch (e: any) { setError(e.message) } }
   const handleDeleteAnn = async (id: string) => { try { setError(null); await apiFetch(`/api/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' }); showTempNotice('Удалено'); await loadData(true) } catch (e: any) { setError(e.message) } }
   const handlePokerAction = async (action: string, amount?: number) => { if (!gameId) return; try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(gameId)}/poker/action`, { method: 'POST', body: JSON.stringify({ action, amount }) }) } catch (e: any) { setError(e.message) } }
+  const handleDurakAction = async (action: 'play' | 'pass' | 'take', cardId?: string, targetIndex?: number) => {
+    if (!gameId) return
+    try {
+      setError(null)
+      await apiFetch(`/api/tournaments/${encodeURIComponent(gameId)}/durak/action`, {
+        method: 'POST', body: JSON.stringify({ action, cardId, targetIndex })
+      })
+      setDurakTargetIndex(null)
+      await loadData(true)
+    } catch (e: any) { setError(e.message) }
+  }
   const handleExitTable = () => { const tid = gameId; setGameId(null); if (tid) { setLobbyId(tid); setLobbyTab('tournaments') } }
   const openLobby = (tid: string) => { setSelectedId(null); setLobbyId(tid); setLobbyTab('tournaments') }
 
@@ -551,7 +597,7 @@ function App() {
             <form className="card form" onSubmit={handleCreate}>
               <h2>Новый турнир</h2>
               <label>Название<input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} /></label>
-              <label>Игра<select value={newType} onChange={(e) => setNewType(e.target.value as 'wheel' | 'poker')}><option value="wheel">Колесо</option><option value="poker">Покер</option></select></label>
+              <label>Игра<select value={newType} onChange={(e) => setNewType(e.target.value as 'wheel' | 'poker' | 'durak')}><option value="wheel">Колесо фортуны</option><option value="poker">Покер Texas Hold’em</option><option value="durak">Дурак</option></select></label>
               <label>Описание<textarea value={newDesc} onChange={(e) => setNewDesc(e.target.value)} rows={2} /></label>
               <div className="form-row-2"><label>Дата<input value={newStartDate} onChange={(e) => setNewStartDate(formatDateInput(e.target.value))} placeholder="ДД.ММ.ГГГГ" inputMode="numeric" maxLength={10} /></label><label>Время<input value={newStartTime} onChange={(e) => setNewStartTime(formatTimeInput(e.target.value))} placeholder="ЧЧ:ММ" inputMode="numeric" maxLength={5} /></label></div>
               <label>Доступ<select value={newVisibility} onChange={(e) => setNewVisibility(e.target.value as 'public' | 'private')}><option value="public">👥 Открытый</option><option value="private">🔒 Закрытый — по заявке</option></select></label>
@@ -788,6 +834,9 @@ function App() {
             {selectedTournament.gameType === 'poker' && (
               <button className="green-btn" style={{ marginTop: 10 }} onClick={() => openLobby(selectedTournament.id)}>🏛 Открыть лобби</button>
             )}
+            {selectedTournament.gameType === 'durak' && selectedTournament.status === 'live' && (selectedTournament.joined || selectedTournament.canManage) && (
+              <button className="green-btn" style={{ marginTop: 10 }} onClick={() => { setGameId(selectedTournament.id); setSelectedId(null) }}>🃏 Играть в Дурака</button>
+            )}
 
             {selectedTournament.canManage && selectedTournament.joinRequestsInfo && selectedTournament.joinRequestsInfo.length > 0 && (
               <div className="requests-box"><p><strong>Заявки:</strong></p><div className="participants-list">{selectedTournament.joinRequestsInfo.map((r) => <div key={r.id} className="participant-row"><Avatar photoUrl={r.photoUrl} name={r.firstName} size={26} /><div style={{ flex: 1 }}><p><strong>{r.firstName}</strong></p></div><div className="row-gap"><button className="small-btn approve" onClick={() => handleApprove(selectedTournament.id, r.id)}>✓</button><button className="small-btn danger" onClick={() => handleReject(selectedTournament.id, r.id)}>✕</button></div></div>)}</div></div>
@@ -824,6 +873,70 @@ function App() {
 
       {gameTournament && gameTournament.gameType === 'poker' && (
         <PokerFullscreen tournament={gameTournament} pokerState={pokerState} myId={myId} tick={tick} canModerate={!!gameTournament.canManage} onExit={handleExitTable} onAction={handlePokerAction} onKick={handleKick} onBan={(uid) => handleBan(uid, true)} onMute={handleMute} onError={(m) => setError(m)} />
+      )}
+
+      {gameTournament && gameTournament.gameType === 'durak' && (
+        <div className="modal-backdrop" onClick={() => setGameId(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, background: '#25163F', color: '#fff', border: '2px solid #6B4E91' }}>
+            <div className="row-between">
+              <h2>🃏 {gameTournament.title}</h2>
+              <button className="close-btn" onClick={() => setGameId(null)}>×</button>
+            </div>
+            {!durakState ? <p className="hint">Подключаемся к игре…</p> : (() => {
+              const myPlayer = durakState.players.find((player) => player.id === myId)
+              const myTurn = durakState.currentPlayerId === myId
+              const isDefending = durakState.phase === 'defend' && myTurn
+              const isAttacking = (durakState.phase === 'attack' || durakState.phase === 'throw') && myTurn
+              const displayName = (id: number) => gameTournament.participantsInfo?.find((p) => p.id === id)?.firstName || `Игрок #${String(id).slice(-4)}`
+              return (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', margin: '10px 0', padding: 10, borderRadius: 12, background: '#3B2A5D' }}>
+                    <span>Колода: {durakState.deckCount}</span><span>Козырь: {durakState.trumpSuit}</span><span>Карта: {durakState.trumpCard.rank}{durakState.trumpCard.suit}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                    {durakState.players.map((player) => (
+                      <div key={player.id} style={{ padding: 8, borderRadius: 10, background: player.id === durakState.currentPlayerId ? '#276B57' : '#3B2A5D', minWidth: 90 }}>
+                        <strong>{displayName(player.id)}</strong><div style={{ fontSize: 12, opacity: .8 }}>{player.cardsCount} карт{player.id === myId ? ' · вы' : ''}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ minHeight: 105, padding: 12, borderRadius: 14, background: '#174B43', marginBottom: 12 }}>
+                    <strong>Стол</strong>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 10 }}>
+                      {durakState.table.length === 0 ? <span style={{ opacity: .7 }}>Карты ещё не выложены</span> : durakState.table.map((pair, index) => (
+                        <button key={index} disabled={!isDefending || !!pair.defense} onClick={() => setDurakTargetIndex(index)} style={{ border: durakTargetIndex === index ? '3px solid #FFD36E' : '1px solid #E8E5EF', borderRadius: 8, background: '#FFFDF7', color: '#25163F', padding: '7px 10px', minWidth: 52 }}>
+                          <div>{pair.attack.rank}{pair.attack.suit}</div><div style={{ color: '#16845D' }}>{pair.defense ? `${pair.defense.rank}${pair.defense.suit}` : '—'}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {durakState.phase === 'finished' ? (
+                    <div style={{ padding: 12, background: '#3B2A5D', borderRadius: 12 }}>
+                      <strong>Игра завершена</strong><p style={{ marginTop: 6 }}>Победители: {durakState.winnerIds.map(displayName).join(', ') || 'Нет'}</p>
+                      {durakState.loserId != null && <p>Дурак: {displayName(durakState.loserId)}</p>}
+                    </div>
+                  ) : (
+                    <>
+                      <p style={{ margin: '8px 0 12px', color: '#E8DDF8' }}>{myTurn ? 'Ваш ход' : `Ход: ${durakState.currentPlayerId == null ? '—' : displayName(durakState.currentPlayerId)}`}</p>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', padding: 10, background: '#3B2A5D', borderRadius: 12 }}>
+                        {(myPlayer?.hand || []).map((card) => (
+                          <button key={card.id} disabled={!myTurn} onClick={() => isDefending ? (durakTargetIndex == null ? setError('Сначала выберите атакующую карту на столе') : void handleDurakAction('play', card.id, durakTargetIndex)) : isAttacking ? void handleDurakAction('play', card.id) : undefined} style={{ minWidth: 48, padding: '10px 8px', borderRadius: 9, background: '#FFFDF7', border: '1px solid #D9D2E5', color: ['♥','♦'].includes(card.suit) ? '#D33B53' : '#25163F', fontWeight: 800, opacity: myTurn ? 1 : .6 }}>
+                            {card.rank}{card.suit}
+                          </button>
+                        ))}
+                        {(!myPlayer?.hand || myPlayer.hand.length === 0) && <span>Ваших карт больше нет</span>}
+                      </div>
+                      <div className="row-gap" style={{ marginTop: 12 }}>
+                        {isDefending && <button className="orange-btn" onClick={() => handleDurakAction('take')}>Взять карты</button>}
+                        {durakState.phase === 'throw' && myTurn && <button className="secondary-btn" onClick={() => handleDurakAction('pass')}>Пас</button>}
+                      </div>
+                    </>
+                  )}
+                </>
+              )
+            })()}
+          </div>
+        </div>
       )}
 
       {gameTournament && gameTournament.gameType === 'wheel' && (

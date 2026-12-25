@@ -28,6 +28,7 @@ jobs:
           node --check roles.js
           node --check security.js
           node --check registration.js
+          node --check tournament-config.js
       - name: Test game engines and access rules
         run: npm test
       - name: Check frontend TypeScript

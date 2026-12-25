@@ -47,7 +47,7 @@ export function createPostgresStore({
 
   const clientPool = pool || new Pool({
     connectionString,
-    ssl: ssl ? { rejectUnauthorized: false } : undefined,
+    ssl: ssl ? { rejectUnauthorized: true } : undefined,
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,

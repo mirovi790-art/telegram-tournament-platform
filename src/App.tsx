@@ -1004,8 +1004,8 @@ function App() {
             {buildStandings(standingsTournament).map((p, i) => (
               <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#3A2766', border: '2px solid #5C4A8F', borderRadius: 12, padding: 8, marginBottom: 6 }}>
                 <span style={{ fontWeight: 900, color: '#FFD080', minWidth: 24 }}>{p.place || i + 1}</span>
-                <Avatar photoUrl={p.photoUrl} name={p.firstName} size={28} winner={i === 0} />
-                <div style={{ flex: 1 }}><div style={{ color: '#fff', fontWeight: 700 }}>{p.firstName}</div>{i === 0 && <div style={{ color: '#FFD080', fontSize: 11 }}>🏆 Победитель</div>}</div>
+                <Avatar photoUrl={p.photoUrl} name={p.firstName} size={28} winner={p.place === 1} />
+                <div style={{ flex: 1 }}><div style={{ color: '#fff', fontWeight: 700 }}>{p.firstName}</div>{p.place === 1 && <div style={{ color: '#FFD080', fontSize: 11 }}>🏆 Победитель</div>}</div>
                 {typeof p.points === 'number' ? <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.points} очков</span> : typeof p.stack === 'number' && <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.stack} 🪙</span>}
                 {p.prize && <span style={{ color: '#D9C6FF', fontSize: 12, fontWeight: 700, textAlign: 'right' }}>🎁 {p.prize}</span>}
               </div>

@@ -107,6 +107,13 @@ function getAuthUser(req) {
 }
 function getRole(uid) { if (uid === OWNER_ID) return 'owner'; if (db.banned.includes(uid)) return 'banned'; if (db.tournaments.some((t) => Array.isArray(t.admins) && t.admins.includes(uid))) return 'admin'; return 'participant' }
 function userInfo(uid) { const u = db.users[uid]; return { id: uid, firstName: u?.firstName || `Игрок #${String(uid).slice(-4)}`, username: u?.username || '', photoUrl: u?.photoUrl || '' } }
+function canViewTournament(t, uid) {
+  if (t.visibility !== 'private') return true
+  return uid === OWNER_ID || t.createdBy === uid ||
+    (Array.isArray(t.admins) && t.admins.includes(uid)) ||
+    (Array.isArray(t.participants) && t.participants.includes(uid)) ||
+    (Array.isArray(t.joinRequests) && t.joinRequests.some((request) => request.userId === uid))
+}
 function enrichTournament(t, vid) {
   if (t.gameType === 'poker') normalizePokerConfig(t)
   const jr = t.joinRequests || []; const mr = jr.find((r) => r.userId === vid)
@@ -356,6 +363,7 @@ const server = http.createServer(async (req, res) => {
       const lbm = pathname.match(/^\/api\/tournaments\/([^/]+)\/lobby$/)
       if (lbm && req.method === 'GET') {
         const id = decodeURIComponent(lbm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id)) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (t.gameType !== 'poker') return sendJson(res, 400, { error: 'Лобби только для покера' })
         const gs = t.gameState; const pokerConfig = normalizePokerConfig(t); const stacks = {}
         for (const pid of t.participants) { if (gs && gs.players && gs.players[pid]) stacks[pid] = gs.players[pid].stack; else if (t.pokerStacks && typeof t.pokerStacks[pid] === 'number') stacks[pid] = t.pokerStacks[pid]; else stacks[pid] = t.pokerConfig.startingStack }
@@ -367,6 +375,7 @@ const server = http.createServer(async (req, res) => {
       const psm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
       if (psm && req.method === 'GET') {
         const id = decodeURIComponent(psm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id)) return sendJson(res, 404, { error: 'Турнир не найден' })
         const gs = t.gameState; if (!gs) return sendJson(res, 200, { gameState: null })
         const myId = user.id; const mp = gs.players[myId]; const sh = gs.phase === 'finished'
         const hnames = {}; if (gs.showdownHands) for (const pid of Object.keys(gs.showdownHands)) hnames[pid] = gs.showdownHands[pid].name

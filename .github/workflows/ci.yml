@@ -1,0 +1,26 @@
+name: CI
+on:
+  push:
+    branches: [main, global-games-hardening]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install
+      - name: Test game engines and access rules
+        run: npm test
+      - name: Check frontend TypeScript
+        run: npm run check:frontend
+      - name: Build Mini App
+        run: npm run build

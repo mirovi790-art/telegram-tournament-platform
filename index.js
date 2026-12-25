@@ -5,6 +5,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
+import { canViewTournament } from './security.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -193,7 +194,13 @@ const server = http.createServer(async (req, res) => {
         const id = decodeURIComponent(adm[1]); db.announcements = db.announcements.filter((a) => a.id !== id); logAudit(user.id, 'announcement.delete', { id }); commit('announcements'); return sendJson(res, 200, { ok: true })
       }
       if (pathname === '/api/tournaments' && req.method === 'GET') {
-        const list = db.tournaments.filter((t) => (role === 'owner' || role === 'admin' ? true : t.status !== 'draft')).map((t) => enrichTournament(t, user.id))
+        const list = db.tournaments
+          .filter((t) => {
+            const canManage = user.id === OWNER_ID || t.createdBy === user.id || (Array.isArray(t.admins) && t.admins.includes(user.id))
+            // A global tournament-admin role must not expose every private tournament.
+            return canViewTournament(t, user.id, OWNER_ID) && (t.status !== 'draft' || canManage)
+          })
+          .map((t) => enrichTournament(t, user.id))
         return sendJson(res, 200, { tournaments: list })
       }
       if (pathname === '/api/tournaments' && req.method === 'POST') {
@@ -346,6 +353,7 @@ const server = http.createServer(async (req, res) => {
       const lbm = pathname.match(/^\/api\/tournaments\/([^/]+)\/lobby$/)
       if (lbm && req.method === 'GET') {
         const id = decodeURIComponent(lbm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (t.gameType !== 'poker') return sendJson(res, 400, { error: 'Лобби только для покера' })
         const gs = t.gameState; const pokerConfig = normalizePokerConfig(t); const stacks = {}
         for (const pid of t.participants) { if (gs && gs.players && gs.players[pid]) stacks[pid] = gs.players[pid].stack; else if (t.pokerStacks && typeof t.pokerStacks[pid] === 'number') stacks[pid] = t.pokerStacks[pid]; else stacks[pid] = t.pokerConfig.startingStack }
@@ -357,6 +365,7 @@ const server = http.createServer(async (req, res) => {
       const psm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
       if (psm && req.method === 'GET') {
         const id = decodeURIComponent(psm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id)) return sendJson(res, 404, { error: 'Турнир не найден' })
         const gs = t.gameState; if (!gs) return sendJson(res, 200, { gameState: null })
         const myId = user.id; const mp = gs.players[myId]; const sh = gs.phase === 'finished'
         const hnames = {}; if (gs.showdownHands) for (const pid of Object.keys(gs.showdownHands)) hnames[pid] = gs.showdownHands[pid].name
@@ -374,6 +383,8 @@ const server = http.createServer(async (req, res) => {
       const pam = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/action$/)
       if (pam && req.method === 'POST') {
         const id = decodeURIComponent(pam[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!t.participants.includes(user.id)) return sendJson(res, 403, { error: 'Вы не участник этого турнира' })
         if (t.gameType !== 'poker') return sendJson(res, 400, { error: 'Не покер' })
         if (t.status !== 'live') return sendJson(res, 400, { error: 'Турнир не идёт' })
         const b = await readJsonBody(req); const act = String(b.action || ''); const amt = b.amount !== undefined ? Number(b.amount) : undefined

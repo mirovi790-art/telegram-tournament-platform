@@ -7,7 +7,7 @@ export function startScheduledTournament(tournament, {
   userExists = () => true,
   randomInt
 } = {}) {
-  if (!tournament || tournament.status !== 'scheduled') return false
+  if (!tournament || tournament.archivedAt || tournament.status !== 'scheduled') return false
   const startsAt = Date.parse(tournament.startAt || '')
   if (!Number.isFinite(startsAt) || startsAt > now) return false
 

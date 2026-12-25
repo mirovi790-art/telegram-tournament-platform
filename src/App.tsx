@@ -291,7 +291,7 @@ function PokerFullscreen({ tournament, pokerState, myId, tick, canModerate, onEx
                           <div style={{ fontWeight: 800, color: '#fff', marginBottom: 5 }}>Действия</div>
                           {hand.actions.length ? hand.actions.map((action, index) => (
                             <div key={index} style={{ padding: '3px 0', color: '#cfc1df' }}>
-                              {action.player?.firstName || `Игрок #${action.playerId}`} — {action.kicked ? 'Исключён администратором' : (POKER_HISTORY_ACTION_LABELS[action.type] || action.type)}
+                              {action.player?.firstName || `Игрок #${action.playerId}`} — {action.kicked ? 'Исключён администратором' : (action.allIn ? 'Олл-ин' : (POKER_HISTORY_ACTION_LABELS[action.type] || action.type))}
                               {action.amount != null ? ` ${action.amount}` : ''} · банк {action.potAfter}
                             </div>
                           )) : <div style={{ color: '#a99ab9' }}>История действий отсутствует.</div>}

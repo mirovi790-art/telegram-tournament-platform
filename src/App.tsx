@@ -75,7 +75,7 @@ interface PokerHandHistory {
 }
 interface ConfirmState { open: boolean; title: string; message: string; onConfirm: () => void | Promise<void> }
 
-const APP_VERSION = 'v17'
+const APP_VERSION = 'v18'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо фортуны', poker: 'Texas Hold’em', durak: 'Дурак' }
 const POKER_HISTORY_ACTION_LABELS: Record<string, string> = { check: 'Чек', call: 'Колл', raise: 'Рейз', fold: 'Фолд', allin: 'Олл-ин' }

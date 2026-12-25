@@ -175,17 +175,40 @@ function PokerFullscreen({ tournament, pokerState, myId, tick, canModerate, onEx
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyHands, setHistoryHands] = useState<PokerHandHistory[]>([])
   const [historyTotal, setHistoryTotal] = useState(0)
+  const [historyOffset, setHistoryOffset] = useState(0)
+  const [historyHasMore, setHistoryHasMore] = useState(false)
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false)
   const openHistory = async () => {
     setHistoryOpen(true)
     setHistoryLoading(true)
+    setHistoryHands([])
+    setHistoryOffset(0)
+    setHistoryHasMore(false)
     try {
-      const result = await apiFetch<{ hands: PokerHandHistory[]; total: number }>(`/api/tournaments/${encodeURIComponent(tournament.id)}/poker/history?limit=50`)
+      const result = await apiFetch<{ hands: PokerHandHistory[]; total: number; nextOffset: number; hasMore: boolean }>(`/api/tournaments/${encodeURIComponent(tournament.id)}/poker/history?limit=50&offset=0`)
       setHistoryHands(result.hands || [])
       setHistoryTotal(Number(result.total || 0))
+      setHistoryOffset(Number(result.nextOffset || 0))
+      setHistoryHasMore(!!result.hasMore)
     } catch (error) {
       onError(error instanceof Error ? error.message : 'Не удалось загрузить историю раздач')
     } finally {
       setHistoryLoading(false)
+    }
+  }
+  const loadMoreHistory = async () => {
+    if (historyLoadingMore || !historyHasMore) return
+    setHistoryLoadingMore(true)
+    try {
+      const result = await apiFetch<{ hands: PokerHandHistory[]; total: number; nextOffset: number; hasMore: boolean }>(`/api/tournaments/${encodeURIComponent(tournament.id)}/poker/history?limit=50&offset=${historyOffset}`)
+      setHistoryHands((current) => [...current, ...(result.hands || [])])
+      setHistoryTotal(Number(result.total || historyTotal))
+      setHistoryOffset(Number(result.nextOffset || historyOffset))
+      setHistoryHasMore(!!result.hasMore)
+    } catch (error) {
+      onError(error instanceof Error ? error.message : 'Не удалось загрузить следующую страницу истории')
+    } finally {
+      setHistoryLoadingMore(false)
     }
   }
   const canAct = pokerState && !isFin && mp && pokerState.myTurn && !mp.folded && !mp.allIn
@@ -276,6 +299,12 @@ function PokerFullscreen({ tournament, pokerState, myId, tick, canModerate, onEx
                       </details>
                     )
                   })}
+              {historyHasMore && (
+                <button onClick={loadMoreHistory} disabled={historyLoadingMore}
+                  style={{ alignSelf: 'center', margin: '6px 0 10px', padding: '10px 18px', borderRadius: 12, background: '#604487', border: '1px solid #9a7bc2', color: '#fff', fontSize: 11, fontWeight: 900 }}>
+                  {historyLoadingMore ? 'Загружаем…' : 'Загрузить ещё'}
+                </button>
+              )}
             </div>
           </div>
         </div>

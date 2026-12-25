@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import WebApp from '@twa-dev/sdk'
 
-type Role = 'owner' | 'admin' | 'participant' | 'banned' | 'guest'
+type Role = 'owner' | 'admin' | 'tournament_admin' | 'participant' | 'banned' | 'guest'
 interface TgUser { id: number; firstName?: string; lastName?: string; username?: string; photoUrl?: string }
 interface MeResponse { authenticated: boolean; role: Role; isOwner: boolean; ownerId: number; user: TgUser | null }
 interface ParticipantInfo { id: number; firstName: string; username: string; photoUrl?: string }
@@ -17,7 +17,7 @@ interface Tournament {
   joined?: boolean; canManage?: boolean; isCreator?: boolean; finalStandings?: FinalStanding[] | null
 }
 interface Announcement { id: string; text: string; createdAt: string }
-interface OwnerUser { id: number; firstName: string; lastName: string; username: string; photoUrl?: string; banned: boolean; muted?: boolean; isOwner: boolean }
+interface OwnerUser { id: number; firstName: string; lastName: string; username: string; photoUrl?: string; banned: boolean; muted?: boolean; globalAdmin?: boolean; isOwner: boolean }
 interface AuditEntry { id: string; actorId: number; action: string; details: Record<string, any>; createdAt: string }
 interface LobbyLeaderboardEntry extends ParticipantInfo { stack: number; status: 'active' | 'folded' | 'eliminated' }
 interface LobbyTable { id: string; name: string; status: string; playersCount: number; maxSeats: number; smallBlind: number; bigBlind: number }
@@ -37,7 +37,7 @@ interface ConfirmState { open: boolean; title: string; message: string; onConfir
 const APP_VERSION = 'v11'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо', poker: 'Покер', durak: 'Дурак' }
-const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён' }
+const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор' }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const initData = WebApp.initData || ''
@@ -535,6 +535,14 @@ function App() {
   const handleRemoveAdmin = async (tid: string, uid: number) => { try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(tid)}/admins`, { method: 'PATCH', body: JSON.stringify({ query: String(uid), action: 'remove' }) }); showTempNotice('Снят'); await loadData(true) } catch (e: any) { setError(e.message) } }
   const loadOwnerUsers = async (q = '') => { try { const d = await apiFetch<{ users: OwnerUser[] }>(`/api/owner/users?q=${encodeURIComponent(q)}`); setOwnerUsers(d.users) } catch (e: any) { setError(e.message) } }
   const handleBan = async (uid: number, banned: boolean) => { try { setError(null); await apiFetch(`/api/owner/users/${uid}/ban`, { method: 'POST', body: JSON.stringify({ banned }) }); showTempNotice(banned ? 'Забанен' : 'Разбанен'); if (tab === 'owner' && ownerSection === 'users') await loadOwnerUsers(ownerQuery); await loadData(true) } catch (e: any) { setError(e.message) } }
+  const handleGlobalAdmin = async (uid: number, add: boolean) => {
+    try {
+      setError(null)
+      await apiFetch('/api/owner/admins', { method: 'POST', body: JSON.stringify({ userId: uid, action: add ? 'add' : 'remove' }) })
+      showTempNotice(add ? 'Глобальный администратор назначен' : 'Глобальный администратор снят')
+      await loadOwnerUsers(ownerQuery)
+    } catch (e: any) { setError(e.message) }
+  }
   const handleMute = async (uid: number) => { try { setError(null); await apiFetch(`/api/owner/users/${uid}/mute`, { method: 'POST', body: JSON.stringify({ muted: true }) }); showTempNotice('Замучен') } catch (e: any) { setError(e.message) } }
   const handleKick = async (uid: number) => { if (!gameId) return; try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(gameId)}/kick`, { method: 'POST', body: JSON.stringify({ userId: uid }) }); showTempNotice('Кикнут'); await loadData(true) } catch (e: any) { setError(e.message) } }
   const loadAudit = async () => { try { const d = await apiFetch<{ auditLog: AuditEntry[] }>('/api/owner/audit'); setAuditLog(d.auditLog) } catch (e: any) { setError(e.message) } }
@@ -561,7 +569,7 @@ function App() {
 
   const dName = me?.user?.firstName || WebApp.initDataUnsafe?.user?.first_name || 'гость'
   const myPhoto = me?.user?.photoUrl || WebApp.initDataUnsafe?.user?.photo_url || ''
-  const roleLabel = me?.role === 'owner' ? 'Владелец' : me?.role === 'admin' ? 'Администратор' : me?.role === 'banned' ? 'Доступ ограничен' : me?.authenticated ? 'Участник' : 'Гость'
+  const roleLabel = me?.role === 'owner' ? 'Владелец' : me?.role === 'admin' ? 'Глобальный администратор' : me?.role === 'tournament_admin' ? 'Администратор турнира' : me?.role === 'banned' ? 'Доступ ограничен' : me?.authenticated ? 'Участник' : 'Гость'
 
   return (
     <div className="app">
@@ -591,9 +599,9 @@ function App() {
           </section>
           <div className="section-heading">
             <div><h2>Открытые игры</h2><p className="section-caption">{activeTournaments.length} активных турниров</p></div>
-            {me?.isOwner && <button className="orange-btn small create-button" onClick={() => setShowCreate((v) => !v)}>＋ Создать</button>}
+            {(me?.isOwner || me?.role === 'admin') && <button className="orange-btn small create-button" onClick={() => setShowCreate((v) => !v)}>＋ Создать</button>}
           </div>
-          {showCreate && me?.isOwner && (
+          {showCreate && (me?.isOwner || me?.role === 'admin') && (
             <form className="card form" onSubmit={handleCreate}>
               <h2>Новый турнир</h2>
               <label>Название<input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} /></label>
@@ -686,7 +694,7 @@ function App() {
           </div>
           {ownerSection === 'main' && <><div className="card highlight-card"><p>Владелец: <strong>@Dimo0nchik</strong></p><p className="hint">Турниров: {tournaments.length}</p></div><button className="orange-btn" onClick={() => { setTab('tournaments'); setShowCreate(true) }}>+ Создать</button></>}
           {ownerSection === 'announcements' && <><form className="card form" onSubmit={handleCreateAnn}><h2>Объявление</h2><label>Текст<textarea value={annText} onChange={(e) => setAnnText(e.target.value)} rows={2} /></label><button type="submit" className="primary-btn">Опубликовать</button></form>{announcements.map((a) => <div key={a.id} className="card"><div className="row-between"><p>{a.text}</p><button className="small-btn danger" onClick={() => handleDeleteAnn(a.id)}>×</button></div></div>)}</>}
-          {ownerSection === 'users' && <><form className="card row-gap" onSubmit={(e) => { e.preventDefault(); loadOwnerUsers(ownerQuery) }}><input className="input-flex" value={ownerQuery} onChange={(e) => setOwnerQuery(e.target.value)} placeholder="ID или @username" /><button type="submit" className="primary-btn small">Найти</button></form>{ownerUsers.map((u) => <div key={u.id} className="card"><div className="row-between"><div className="row-gap"><Avatar photoUrl={u.photoUrl} name={u.firstName} size={32} /><div><p><strong>{u.firstName} {u.lastName}</strong></p><p className="hint">ID {u.id}{u.isOwner ? ' · Владелец' : ''}</p></div></div>{!u.isOwner && (u.banned ? <button className="small-btn" onClick={() => handleBan(u.id, false)}>Разбанить</button> : <button className="small-btn danger" onClick={() => handleBan(u.id, true)}>Забанить</button>)}</div></div>)}</>}
+          {ownerSection === 'users' && <><form className="card row-gap" onSubmit={(e) => { e.preventDefault(); loadOwnerUsers(ownerQuery) }}><input className="input-flex" value={ownerQuery} onChange={(e) => setOwnerQuery(e.target.value)} placeholder="ID или @username" /><button type="submit" className="primary-btn small">Найти</button></form>{ownerUsers.map((u) => <div key={u.id} className="card"><div className="row-between"><div className="row-gap"><Avatar photoUrl={u.photoUrl} name={u.firstName} size={32} /><div><p><strong>{u.firstName} {u.lastName}</strong></p><p className="hint">ID {u.id}{u.isOwner ? ' · Владелец' : ''}</p></div></div>{!u.isOwner && <div className="col-gap"><button className={u.globalAdmin ? 'small-btn' : 'small-btn approve'} onClick={() => handleGlobalAdmin(u.id, !u.globalAdmin)}>{u.globalAdmin ? 'Снять глобального админа' : 'Назначить глобальным админом'}</button>{u.banned ? <button className="small-btn" onClick={() => handleBan(u.id, false)}>Разбанить</button> : <button className="small-btn danger" onClick={() => handleBan(u.id, true)}>Забанить</button>}</div>}</div></div>)}</>}
           {ownerSection === 'audit' && <><button className="secondary-btn" onClick={loadAudit} style={{ marginBottom: 10 }}>Обновить</button>{auditLog.map((a) => <div key={a.id} className="card"><p><strong>{ACTION_LABELS[a.action] || a.action}</strong></p><p className="hint">ID {a.actorId} · {formatDate(a.createdAt)}</p></div>)}</>}
         </>
       )}

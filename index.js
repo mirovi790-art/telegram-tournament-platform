@@ -13,6 +13,7 @@ import { normalizePlaceRewards, normalizeTournamentDescription, normalizeTournam
 import { archiveTournament, restoreTournament, permanentlyDeleteArchivedTournament } from './tournament-archive.js'
 import { buildOwnerStatistics } from './owner-stats.js'
 import { createPostgresStore } from './postgres-store.js'
+import { createBackupId, isValidBackupId, parseBackup, selectBackupIds, serializeBackup } from './backup-manager.js'
 import { defaultPlatformSettings, normalizePlatformSettings, updateGameAvailability, isGameEnabled } from './platform-settings.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { createWheelGame, getWheelPublicState, getWheelStandings, spinWheel } from './wheel-engine.js'
@@ -48,6 +49,8 @@ if (!BOT_TOKEN) {
 
 const DIST_DIR = path.join(__dirname, 'dist')
 const DATA_FILE = path.join(__dirname, 'data.json')
+const BACKUP_DIR = path.join(__dirname, 'backups')
+const MAX_BACKUP_FILES = 20
 
 if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
   console.log('Mini App не собран. Запускаю сборку...')
@@ -77,6 +80,73 @@ function loadDb() {
   const f = defaultDb(); fs.writeFileSync(DATA_FILE, JSON.stringify(f, null, 2), 'utf-8'); return f
 }
 function saveDb(d) { const tmp = `${DATA_FILE}.tmp`; try { fs.writeFileSync(tmp, JSON.stringify(d, null, 2), 'utf-8'); fs.renameSync(tmp, DATA_FILE) } catch (e) { try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp) } catch {} console.error('Ошибка записи:', e) } }
+function normalizeRestoredDatabase(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !raw.users || typeof raw.users !== 'object' || Array.isArray(raw.users) || !Array.isArray(raw.tournaments)) {
+    throw new TypeError('В резервной копии отсутствуют обязательные данные пользователей или турниров')
+  }
+  const seenTournamentIds = new Set()
+  const tournaments = raw.tournaments.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.id !== 'string' || !item.id.trim() || seenTournamentIds.has(item.id)) {
+      throw new TypeError('Резервная копия содержит некорректный или повторяющийся турнир')
+    }
+    seenTournamentIds.add(item.id)
+    return {
+      ...item,
+      visibility: item.visibility === 'private' ? 'private' : 'public',
+      joinRequests: Array.isArray(item.joinRequests) ? item.joinRequests : [],
+      waitlist: Array.isArray(item.waitlist) ? item.waitlist : [],
+      prizes: Array.isArray(item.prizes) ? item.prizes : [],
+      finalStandings: Array.isArray(item.finalStandings) ? item.finalStandings : null,
+      participants: Array.isArray(item.participants) ? item.participants : []
+    }
+  })
+  return {
+    ...defaultDb(),
+    ...raw,
+    users: raw.users,
+    tournaments,
+    banned: Array.isArray(raw.banned) ? raw.banned : [],
+    globalAdmins: Array.isArray(raw.globalAdmins) ? [...new Set(raw.globalAdmins.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0 && id !== OWNER_ID))] : [],
+    settings: normalizePlatformSettings(raw.settings),
+    muted: Array.isArray(raw.muted) ? raw.muted : [],
+    announcements: Array.isArray(raw.announcements) ? raw.announcements : [],
+    auditLog: Array.isArray(raw.auditLog) ? raw.auditLog.slice(0, 500) : []
+  }
+}
+
+function listBackupFiles() {
+  if (!fs.existsSync(BACKUP_DIR)) return []
+  const ids = selectBackupIds(fs.readdirSync(BACKUP_DIR), MAX_BACKUP_FILES).keep
+  return ids.map((id) => {
+    try {
+      const stat = fs.statSync(path.join(BACKUP_DIR, id))
+      if (!stat.isFile()) return null
+      return { id, size: stat.size, createdAt: stat.mtime.toISOString() }
+    } catch { return null }
+  }).filter(Boolean)
+}
+
+function createBackupFile() {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true })
+  const id = createBackupId(new Date())
+  const target = path.join(BACKUP_DIR, id)
+  const temporary = path.join(BACKUP_DIR, `.${id}.${process.pid}.tmp`)
+  const contents = serializeBackup(db)
+  try {
+    fs.writeFileSync(temporary, contents, { encoding: 'utf8', flag: 'wx' })
+    fs.renameSync(temporary, target)
+  } catch (error) {
+    try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary) } catch {}
+    throw error
+  }
+  const retention = selectBackupIds(fs.readdirSync(BACKUP_DIR), MAX_BACKUP_FILES)
+  for (const oldId of retention.remove) {
+    try { fs.unlinkSync(path.join(BACKUP_DIR, oldId)) }
+    catch (error) { console.error('Не удалось удалить старую резервную копию:', oldId, error) }
+  }
+  const stat = fs.statSync(target)
+  return { id, size: stat.size, createdAt: stat.mtime.toISOString() }
+}
 let db = loadDb()
 let postgresStore = null
 
@@ -679,6 +749,45 @@ const server = http.createServer(async (req, res) => {
         }
         await commit('admins')
         return sendJson(res, 200, { ok: true, globalAdmins: db.globalAdmins })
+      }
+      if (pathname === '/api/owner/backups' && req.method === 'GET') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
+        return sendJson(res, 200, { backups: listBackupFiles(), storage: postgresStore ? 'postgresql' : 'json' })
+      }
+      if (pathname === '/api/owner/backups' && req.method === 'POST') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
+        try {
+          const backup = createBackupFile()
+          logAudit(user.id, 'backup.create', { backupId: backup.id, size: backup.size })
+          await commit('backups')
+          return sendJson(res, 201, { ok: true, backup, backups: listBackupFiles() })
+        } catch (error) {
+          console.error('Ошибка создания резервной копии:', error)
+          return sendMutationError(res, error, 'Не удалось создать резервную копию')
+        }
+      }
+      const backupRestoreMatch = pathname.match(/^\\/api\\/owner\\/backups\\/([^/]+)\\/restore$/)
+      if (backupRestoreMatch && req.method === 'POST') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
+        const id = decodeURIComponent(backupRestoreMatch[1])
+        if (!isValidBackupId(id)) return sendJson(res, 400, { error: 'Некорректный идентификатор копии' })
+        const filename = path.join(BACKUP_DIR, id)
+        if (!fs.existsSync(filename)) return sendJson(res, 404, { error: 'Резервная копия не найдена' })
+        try {
+          const stat = fs.statSync(filename)
+          if (!stat.isFile() || stat.size > 100 * 1024 * 1024) return sendJson(res, 413, { error: 'Резервная копия слишком большая' })
+          const restored = parseBackup(fs.readFileSync(filename, 'utf8'))
+          const restoredDb = normalizeRestoredDatabase(restored.state)
+          const currentOwner = db.users[user.id]
+          if (currentOwner && !restoredDb.users[user.id]) restoredDb.users[user.id] = currentOwner
+          db = restoredDb
+          logAudit(user.id, 'backup.restore', { backupId: id, backupCreatedAt: restored.createdAt })
+          await commit('restore')
+          return sendJson(res, 200, { ok: true, restoredBackup: id, restoredAt: restored.createdAt })
+        } catch (error) {
+          console.error('Ошибка восстановления резервной копии:', error)
+          return sendMutationError(res, error, 'Не удалось восстановить резервную копию')
+        }
       }
       if (pathname === '/api/owner/game-settings' && req.method === 'GET') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })

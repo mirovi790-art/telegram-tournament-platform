@@ -160,6 +160,10 @@ test('tournament is finalized only after the last hand has settled and one playe
   const game = tournament.gameState
   const first = game.currentPlayerId
   const second = first === game.dealerId ? game.bbId : game.dealerId
+  // Fix the cards and runout so this test always has a single winner.
+  game.players[first].cards = ['As', 'Ad']
+  game.players[second].cards = ['Ks', 'Kd']
+  game.deck = ['9c', 'Qs', '8s', 'Jh', '7h', '3d', '2c', 'Qd']
   applyPokerAction(tournament, first, 'allin', undefined, 200001)
   applyPokerAction(tournament, second, 'call', undefined, 200002)
   assert.equal(tournament.status, 'live')

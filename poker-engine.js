@@ -421,7 +421,10 @@ export function startPokerHand(tournament, userExists = () => true, now = Date.n
     tableId: tournament.activePokerTableId || 'table-1',
     tableName: tournament.activePokerTableName || 'Стол №1',
     startedAt: now,
-    actionHistory: [],
+    actionHistory: [
+      { playerId: Number(sbId), type: 'small_blind', amount: sbAmount, stackAfter: players[sbId].stack, betAfter: players[sbId].bet, potAfter: sbAmount, timestamp: now },
+      { playerId: Number(bbId), type: 'big_blind', amount: bbAmount, stackAfter: players[bbId].stack, betAfter: players[bbId].bet, potAfter: sbAmount + bbAmount, timestamp: now },
+    ],
     historySaved: false,
     communityCards: [],
     players,

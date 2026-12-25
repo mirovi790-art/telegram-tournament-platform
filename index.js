@@ -32,7 +32,7 @@ loadLocalEnv()
 
 const OWNER_ID = 7883953756
 const OWNER_USERNAME = 'Dimo0nchik'
-const WEBAPP_URL = process.env.WEBAPP_URL || 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=11'
+const WEBAPP_URL = process.env.WEBAPP_URL || 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=12'
 const BOT_TOKEN = String(process.env.BOT_TOKEN || '').trim()
 const TURN_TIME_MS = 60_000
 if (!BOT_TOKEN) {
@@ -573,7 +573,7 @@ const server = http.createServer(async (req, res) => {
 const PORT = Number(process.env.PORT) || 3000
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`HTTP server started on port ${PORT}`)
-  console.log(`Mini App version: v11`)
+  console.log(`Mini App version: v12`)
   console.log(`Владелец: ${OWNER_USERNAME} (${OWNER_ID})`)
 })
 

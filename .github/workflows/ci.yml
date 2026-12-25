@@ -18,6 +18,16 @@ jobs:
           node-version: 20
       - name: Install dependencies
         run: npm install
+      - name: Check server JavaScript syntax
+        run: |
+          node --check index.js
+          node --check poker-engine.js
+          node --check durak-engine.js
+          node --check wheel-engine.js
+          node --check schedule.js
+          node --check roles.js
+          node --check security.js
+          node --check registration.js
       - name: Test game engines and access rules
         run: npm test
       - name: Check frontend TypeScript

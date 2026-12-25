@@ -740,7 +740,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ok: true, gameState: getWheelPublicState(t.gameState) })
         } catch (error) { return sendMutationError(res, error, 'Не удалось прокрутить колесо') }
       }
-      const phm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
+      const phm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/history$/)
       if (phm && req.method === 'GET') {
         const t = db.tournaments.find((item) => item.id === decodeURIComponent(phm[1]) && !item.archivedAt)
         if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })

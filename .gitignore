@@ -8,3 +8,4 @@ data.json.tmp
 *.log
 npm-debug.log*
 .DS_Store
+data.json.pre-postgres.bak

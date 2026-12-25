@@ -1048,9 +1048,10 @@ function App() {
                           <div className="pending-v7">Очередь ожидания · место {lt.waitlistPosition || '—'} <button className="small-btn" onClick={() => handleLeave(lt.id)}>Отменить</button></div>
                         )}
                         {me?.authenticated && me.role !== 'banned' && isOpen && !lt.joined && !lt.waitlisted && (
-                          direct ? <button className="join-btn-v7" onClick={() => handleJoin(lt.id)}>Присоединиться</button>
-                            : lt.myRequestStatus === 'pending' ? <div className="pending-v7">Заявка отправлена</div>
-                              : <button className="join-btn-v7" onClick={() => handleApply(lt.id)}>Присоединиться</button>
+                          lt.gameEnabled === false ? <div className="pending-v7">Игровой режим временно отключён</div>
+                            : direct ? <button className="join-btn-v7" onClick={() => handleJoin(lt.id)}>Присоединиться</button>
+                              : lt.myRequestStatus === 'pending' ? <div className="pending-v7">Заявка отправлена</div>
+                                : <button className="join-btn-v7" onClick={() => handleApply(lt.id)}>Присоединиться</button>
                         )}
                         {isLive && lt.finishRequested && <div className="pending-v7">Завершение после текущей раздачи</div>}
                         {isLive && (lt.joined || lt.canManage) && <button className="join-btn-v7" onClick={() => { setLobbyId(null); setGameId(lt.id) }}>Сесть за стол</button>}

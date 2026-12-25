@@ -152,6 +152,7 @@ setInterval(() => {
         console.error(`Ошибка автоматического хода турнира ${tournament.id}:`, error)
       }
     }
+    if (tournament.gameType !== 'poker') continue
     const game = tournament.gameState
     if (!game || game.phase === 'finished' || !game.currentPlayerId) continue
     if (now - Number(game.turnStartedAt || now) > TURN_TIME_MS) {

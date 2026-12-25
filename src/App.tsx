@@ -675,7 +675,7 @@ function App() {
     })
   }
   const handleRestoreBackup = (backup: BackupEntry) => {
-    askConfirm('Восстановить резервную копию?', `Текущие данные платформы будут заменены состоянием из копии от ${formatDate(backup.createdAt)}. Сначала рекомендуется создать новую резервную копию текущего состояния.`, async () => {
+    askConfirm('Восстановить резервную копию?', `Текущие данные платформы будут заменены состоянием из копии от ${formatDate(backup.createdAt)}. Перед заменой сервер автоматически создаст дополнительную копию текущего состояния.`, async () => {
       try {
         setError(null)
         await apiFetch(`/api/owner/backups/${encodeURIComponent(backup.id)}/restore`, { method: 'POST' })

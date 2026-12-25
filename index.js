@@ -12,6 +12,7 @@ import { addToWaitlist, promoteFromWaitlist, removeFromWaitlist, tournamentCapac
 import { normalizePlaceRewards, normalizeTournamentDescription, normalizeTournamentRules } from './tournament-config.js'
 import { archiveTournament, restoreTournament, permanentlyDeleteArchivedTournament } from './tournament-archive.js'
 import { buildOwnerStatistics } from './owner-stats.js'
+import { createPostgresStore } from './postgres-store.js'
 import { defaultPlatformSettings, normalizePlatformSettings, updateGameAvailability, isGameEnabled } from './platform-settings.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { createWheelGame, getWheelPublicState, getWheelStandings, spinWheel } from './wheel-engine.js'
@@ -77,10 +78,50 @@ function loadDb() {
 }
 function saveDb(d) { const tmp = `${DATA_FILE}.tmp`; try { fs.writeFileSync(tmp, JSON.stringify(d, null, 2), 'utf-8'); fs.renameSync(tmp, DATA_FILE) } catch (e) { try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp) } catch {} console.error('Ошибка записи:', e) } }
 let db = loadDb()
+let postgresStore = null
+
+class AsyncMutex {
+  constructor() { this.tail = Promise.resolve() }
+  async acquire() {
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+    const previous = this.tail
+    this.tail = previous.then(() => gate)
+    await previous
+    return release
+  }
+}
+const stateMutex = new AsyncMutex()
+
+if (process.env.DATABASE_URL) {
+  postgresStore = createPostgresStore({
+    connectionString: process.env.DATABASE_URL,
+    ssl: String(process.env.DATABASE_SSL || '').toLowerCase() === 'true'
+  })
+  const initialized = await postgresStore.initialize(db)
+  db = initialized.state
+  if (initialized.migratedFromJson && fs.existsSync(DATA_FILE)) {
+    const backupFile = `${DATA_FILE}.pre-postgres.bak`
+    if (!fs.existsSync(backupFile)) {
+      try { fs.copyFileSync(DATA_FILE, backupFile, fs.constants.COPYFILE_EXCL) }
+      catch (error) { console.error('Не удалось создать дополнительную копию data.json:', error) }
+    }
+    console.log('Данные из data.json импортированы в PostgreSQL.')
+  } else {
+    console.log('Загружено актуальное состояние из PostgreSQL.')
+  }
+  saveDb(db)
+} else {
+  console.log('DATABASE_URL не задан — используется локальное хранилище data.json.')
+}
 
 const sseClients = new Set()
 function broadcastUpdate(type = 'update') { const payload = `event: update\ndata: ${JSON.stringify({ type, at: Date.now() })}\n\n`; for (const c of sseClients) { try { c.write(payload) } catch { sseClients.delete(c) } } }
-function commit(type = 'update') { saveDb(db); broadcastUpdate(type) }
+async function commit(type = 'update') {
+  if (postgresStore) await postgresStore.save(db)
+  saveDb(db)
+  broadcastUpdate(type)
+}
 setInterval(() => { for (const c of sseClients) { try { c.write(': ping\n\n') } catch { sseClients.delete(c) } } }, 25000)
 function logAudit(actorId, action, details = {}) { db.auditLog.unshift({ id: crypto.randomUUID(), actorId, action, details, createdAt: new Date().toISOString() }); if (db.auditLog.length > 500) db.auditLog.length = 500 }
 
@@ -108,12 +149,12 @@ function validateInitData(initData) {
     return tgUser
   } catch { return null }
 }
-function getAuthUser(req) {
+async function getAuthUser(req) {
   const tg = validateInitData(req.headers['x-telegram-init-data']); if (!tg) return null
   const id = tg.id; const ex = db.users[id]
   const upd = { ...(ex || {}), id, firstName: tg.first_name || '', lastName: tg.last_name || '', username: tg.username || '', photoUrl: tg.photo_url || '', lastSeenAt: new Date().toISOString() }
   const ch = !ex || ex.firstName !== upd.firstName || ex.username !== upd.username || ex.lastName !== upd.lastName || ex.photoUrl !== upd.photoUrl
-  db.users[id] = upd; if (ch) saveDb(db); return upd
+  db.users[id] = upd; if (ch) { if (postgresStore) await postgresStore.save(db); saveDb(db) } return upd
 }
 function getRole(uid) { return getUserRole(uid, { ownerId: OWNER_ID, banned: db.banned, globalAdmins: db.globalAdmins || [], tournaments: db.tournaments }) }
 function userInfo(uid) { const u = db.users[uid]; return { id: uid, firstName: u?.firstName || `Игрок #${String(uid).slice(-4)}`, username: u?.username || '', photoUrl: u?.photoUrl || '' } }
@@ -137,9 +178,15 @@ function resolveUserQuery(rq) {
   return Object.values(db.users).find((u) => (u.username || '').toLowerCase() === un) || null
 }
 
-setInterval(() => {
-  let changed = false
-  const now = Date.now()
+let timerBusy = false
+setInterval(async () => {
+  if (timerBusy) return
+  timerBusy = true
+  const release = await stateMutex.acquire()
+  try {
+    if (postgresStore) db = await postgresStore.load() || db
+    let changed = false
+    const now = Date.now()
   for (const tournament of db.tournaments) {
     if (tournament.archivedAt) continue
     if (tournament.status === 'scheduled') {
@@ -182,7 +229,13 @@ setInterval(() => {
       }
     }
   }
-  if (changed) commit('tournaments')
+    if (changed) await await commit('tournaments')
+  } catch (error) {
+    console.error('Ошибка фоновой обработки турниров:', error)
+  } finally {
+    release()
+    timerBusy = false
+  }
 }, 1000)
 
 function sendJson(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)) }
@@ -196,6 +249,7 @@ bot.catch((err) => console.error('Ошибка бота:', err))
 const MIME_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf' }
 
 const server = http.createServer(async (req, res) => {
+  let releaseStateLock = null
   try {
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
     const pathname = urlObj.pathname
@@ -205,7 +259,9 @@ const server = http.createServer(async (req, res) => {
       sseClients.add(res); req.on('close', () => sseClients.delete(res)); return
     }
     if (pathname.startsWith('/api/')) {
-      const user = getAuthUser(req)
+      releaseStateLock = await stateMutex.acquire()
+      if (postgresStore) db = await postgresStore.load() || db
+      const user = await getAuthUser(req)
       if (pathname === '/api/me' && req.method === 'GET') {
         if (!user) return sendJson(res, 200, { authenticated: false, role: 'guest', user: null, isOwner: false, ownerId: OWNER_ID })
         return sendJson(res, 200, { authenticated: true, role: getRole(user.id), isOwner: user.id === OWNER_ID, ownerId: OWNER_ID, user })
@@ -218,12 +274,12 @@ const server = http.createServer(async (req, res) => {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
         const b = await readJsonBody(req); const text = String(b.text || '').trim(); if (!text) return sendJson(res, 400, { error: 'Пустой текст' })
         const a = { id: crypto.randomUUID(), text, createdAt: new Date().toISOString() }
-        db.announcements.unshift(a); logAudit(user.id, 'announcement.create', { id: a.id }); commit('announcements'); return sendJson(res, 201, { announcement: a })
+        db.announcements.unshift(a); logAudit(user.id, 'announcement.create', { id: a.id }); await commit('announcements'); return sendJson(res, 201, { announcement: a })
       }
       const adm = pathname.match(/^\/api\/announcements\/([^/]+)$/)
       if (adm && req.method === 'DELETE') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
-        const id = decodeURIComponent(adm[1]); db.announcements = db.announcements.filter((a) => a.id !== id); logAudit(user.id, 'announcement.delete', { id }); commit('announcements'); return sendJson(res, 200, { ok: true })
+        const id = decodeURIComponent(adm[1]); db.announcements = db.announcements.filter((a) => a.id !== id); logAudit(user.id, 'announcement.delete', { id }); await commit('announcements'); return sendJson(res, 200, { ok: true })
       }
       if (pathname === '/api/tournaments' && req.method === 'GET') {
         const list = db.tournaments
@@ -257,7 +313,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Проверьте стек и блайнды: все значения должны быть целыми положительными числами, малый блайнд меньше большого' })
         }
         const t = { id: crypto.randomUUID(), title, description, rules, prizes, gameType: gt, status: parsedStart.getTime() > Date.now() ? 'scheduled' : 'open', visibility: vis, joinRequests: [], startAt: parsedStart.toISOString(), endAt: null, createdBy: user.id, admins: [], participants: [], createdAt: new Date().toISOString(), maxPlayers: gt === 'poker' ? MAX_POKER_PLAYERS : gt === 'durak' ? 6 : 50, pokerConfig, pokerStacks: null, gameState: null, finalStandings: null }
-        db.tournaments.unshift(t); logAudit(user.id, 'tournament.create', { tournamentId: t.id, title }); commit('tournaments'); return sendJson(res, 201, { tournament: enrichTournament(t, user.id) })
+        db.tournaments.unshift(t); logAudit(user.id, 'tournament.create', { tournamentId: t.id, title }); await commit('tournaments'); return sendJson(res, 201, { tournament: enrichTournament(t, user.id) })
       }
       const stm = pathname.match(/^\/api\/tournaments\/([^/]+)\/status$/)
       if (stm && req.method === 'PATCH') {
@@ -298,7 +354,7 @@ const server = http.createServer(async (req, res) => {
             if (t.gameState.phase !== 'finished') {
               t.finishRequested = true
               logAudit(user.id, 'tournament.finish_requested', { tournamentId: t.id })
-              commit('tournaments')
+              await commit('tournaments')
               return sendJson(res, 202, { finishRequested: true, message: 'Турнир завершится после текущей раздачи', tournament: enrichTournament(t, user.id) })
             }
             updateStacksFromGame(t)
@@ -322,7 +378,7 @@ const server = http.createServer(async (req, res) => {
           else if (b.status !== t.status) return sendJson(res, 400, { error: 'Недопустимый переход статуса' })
         }
         logAudit(user.id, 'tournament.status', { tournamentId: t.id, status: t.status })
-        commit(t.gameType === 'poker' && t.status === 'live' ? 'poker' : 'tournaments')
+        await commit(t.gameType === 'poker' && t.status === 'live' ? 'poker' : 'tournaments')
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
       const jm = pathname.match(/^\/api\/tournaments\/([^/]+)\/join$/)
@@ -348,7 +404,7 @@ const server = http.createServer(async (req, res) => {
           if (t.visibility !== 'public') return sendJson(res, 400, { error: 'Свободных мест в закрытом турнире больше нет' })
           const queued = addToWaitlist(t, user.id)
           logAudit(user.id, queued.added ? 'tournament.waitlist.join' : 'tournament.waitlist.already', { tournamentId: t.id, position: queued.position })
-          commit('waitlist')
+          await commit('waitlist')
           return sendJson(res, 202, { waitlisted: true, position: queued.position, tournament: enrichTournament(t, user.id) })
         }
         if (!t.participants.includes(user.id)) {
@@ -356,7 +412,7 @@ const server = http.createServer(async (req, res) => {
           t.participants.push(user.id)
           logAudit(user.id, 'tournament.join', { tournamentId: t.id })
         }
-        commit('tournaments')
+        await commit('tournaments')
         return sendJson(res, 200, { waitlisted: false, tournament: enrichTournament(t, user.id) })
       }
       const apm = pathname.match(/^\/api\/tournaments\/([^/]+)\/apply$/)
@@ -370,7 +426,7 @@ const server = http.createServer(async (req, res) => {
         if (t.joinRequests.some((r) => r.userId === user.id)) return sendJson(res, 400, { error: 'Заявка уже отправлена' })
         const maxPlayers = t.gameType === 'poker' ? MAX_POKER_PLAYERS : Number(t.maxPlayers) || 50
         if (t.participants.length + t.joinRequests.length >= maxPlayers) return sendJson(res, 400, { error: 'Свободных мест больше нет' })
-        t.joinRequests.push({ userId: user.id, createdAt: new Date().toISOString() }); logAudit(user.id, 'tournament.apply', { tournamentId: t.id }); commit('tournaments'); return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
+        t.joinRequests.push({ userId: user.id, createdAt: new Date().toISOString() }); logAudit(user.id, 'tournament.apply', { tournamentId: t.id }); await commit('tournaments'); return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
       const rqm = pathname.match(/^\/api\/tournaments\/([^/]+)\/requests\/([^/]+)\/(approve|reject)$/)
       if (rqm && req.method === 'POST') {
@@ -385,7 +441,7 @@ const server = http.createServer(async (req, res) => {
         t.joinRequests = (t.joinRequests || []).filter((r) => r.userId !== tid)
         if (act === 'approve') { if (!t.participants.includes(tid)) t.participants.push(tid); logAudit(user.id, 'tournament.request.approve', { tournamentId: id, targetId: tid }) }
         else logAudit(user.id, 'tournament.request.reject', { tournamentId: id, targetId: tid })
-        commit('tournaments'); return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
+        await commit('tournaments'); return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
       const km = pathname.match(/^\/api\/tournaments\/([^/]+)\/kick$/)
       if (km && req.method === 'POST') {
@@ -416,7 +472,7 @@ const server = http.createServer(async (req, res) => {
             if (t.gameState?.players?.[tid]) t.gameState.players[tid].stack = 0
           }
         } else if (t.pokerStacks) delete t.pokerStacks[tid]
-        logAudit(user.id, 'tournament.kick', { tournamentId: t.id, targetId: tid }); commit('tournaments'); return sendJson(res, 200, { ok: true })
+        logAudit(user.id, 'tournament.kick', { tournamentId: t.id, targetId: tid }); await commit('tournaments'); return sendJson(res, 200, { ok: true })
       }
       const lvm = pathname.match(/^\/api\/tournaments\/([^/]+)\/leave$/)
       if (lvm && req.method === 'POST') {
@@ -434,7 +490,7 @@ const server = http.createServer(async (req, res) => {
           }
         }
         logAudit(user.id, wasParticipant ? 'tournament.leave' : 'tournament.waitlist.leave', { tournamentId: t.id })
-        commit('tournaments')
+        await commit('tournaments')
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id), wasWaitlisted })
       }
       const adm2 = pathname.match(/^\/api\/tournaments\/([^/]+)\/admins$/)
@@ -447,7 +503,7 @@ const server = http.createServer(async (req, res) => {
         t.admins = t.admins || []
         if (act === 'add') { if (!t.admins.includes(tg.id)) t.admins.push(tg.id); logAudit(user.id, 'tournament.admin.add', { tournamentId: t.id, targetId: tg.id }) }
         else { t.admins = t.admins.filter((x) => x !== tg.id); logAudit(user.id, 'tournament.admin.remove', { tournamentId: t.id, targetId: tg.id }) }
-        commit('tournaments'); return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
+        await commit('tournaments'); return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
       const restoreMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/restore$/)
       if (restoreMatch && req.method === 'POST') {
@@ -458,7 +514,7 @@ const server = http.createServer(async (req, res) => {
         const result = restoreTournament(t)
         if (!result.ok) return sendJson(res, 400, { error: result.error })
         logAudit(user.id, 'tournament.restore', { tournamentId: id, title: t.title })
-        commit('tournaments')
+        await commit('tournaments')
         return sendJson(res, 200, { ok: true, tournament: enrichTournament(t, user.id) })
       }
       const permanentMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/permanent$/)
@@ -468,7 +524,7 @@ const server = http.createServer(async (req, res) => {
         const result = permanentlyDeleteArchivedTournament(db.tournaments, id)
         if (!result.ok) return sendJson(res, result.code === 'not_found' ? 404 : 400, { error: result.error })
         logAudit(user.id, 'tournament.delete_permanent', { tournamentId: id, title: result.tournament.title })
-        commit('tournaments')
+        await commit('tournaments')
         return sendJson(res, 200, { ok: true })
       }
       const dm = pathname.match(/^\/api\/tournaments\/([^/]+)$/)
@@ -479,7 +535,7 @@ const server = http.createServer(async (req, res) => {
         const result = archiveTournament(t, user.id)
         if (!result.ok) return sendJson(res, 400, { error: result.error })
         logAudit(user.id, 'tournament.archive', { tournamentId: id, title: t.title })
-        commit('tournaments')
+        await commit('tournaments')
         return sendJson(res, 200, { ok: true, archived: true })
       }
       const lbm = pathname.match(/^\/api\/tournaments\/([^/]+)\/lobby$/)
@@ -523,7 +579,7 @@ const server = http.createServer(async (req, res) => {
             logAudit(user.id, 'durak.finish', { tournamentId: t.id, loserId: t.gameState.loserId })
           }
           logAudit(user.id, 'durak.action', { tournamentId: t.id, action: b.action })
-          commit('durak')
+          await commit('durak')
           return sendJson(res, 200, { ok: true, gameState: getDurakPublicState(t.gameState, user.id) })
         } catch (error) { return sendJson(res, 400, { error: error.message || 'Действие не выполнено' }) }
       }
@@ -552,7 +608,7 @@ const server = http.createServer(async (req, res) => {
             logAudit(user.id, 'wheel.finish', { tournamentId: t.id, winnerIds: t.finalStandings.filter((standing) => standing.place === 1).map((standing) => standing.id) })
           }
           logAudit(user.id, 'wheel.spin', { tournamentId: t.id, points: spin.points, segmentIndex: spin.segmentIndex })
-          commit('wheel')
+          await commit('wheel')
           return sendJson(res, 200, { ok: true, gameState: getWheelPublicState(t.gameState) })
         } catch (error) { return sendJson(res, 400, { error: error.message || 'Не удалось прокрутить колесо' }) }
       }
@@ -582,7 +638,7 @@ const server = http.createServer(async (req, res) => {
         if (t.gameType !== 'poker') return sendJson(res, 400, { error: 'Не покер' })
         if (t.status !== 'live') return sendJson(res, 400, { error: 'Турнир не идёт' })
         const b = await readJsonBody(req); const act = String(b.action || ''); const amt = b.amount !== undefined ? Number(b.amount) : undefined
-        try { applyPokerAction(t, user.id, act, amt); commit('poker'); return sendJson(res, 200, { ok: true }) } catch (e) { return sendJson(res, 400, { error: e.message }) }
+        try { applyPokerAction(t, user.id, act, amt); await commit('poker'); return sendJson(res, 200, { ok: true }) } catch (e) { return sendJson(res, 400, { error: e.message }) }
       }
       const pst = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/start$/)
       if (pst && req.method === 'POST') {
@@ -596,7 +652,7 @@ const server = http.createServer(async (req, res) => {
           initializePokerStacks(t)
           startPokerHand(t, (pid) => !!db.users[pid])
           logAudit(user.id, 'poker.start', { tournamentId: t.id })
-          commit('poker')
+          await commit('poker')
           return sendJson(res, 200, { ok: true })
         } catch (e) { return sendJson(res, 400, { error: e.message }) }
       }
@@ -617,7 +673,7 @@ const server = http.createServer(async (req, res) => {
           db.globalAdmins = db.globalAdmins.filter((id) => id !== target.id)
           logAudit(user.id, 'global_admin.remove', { targetId: target.id })
         }
-        commit('admins')
+        await commit('admins')
         return sendJson(res, 200, { ok: true, globalAdmins: db.globalAdmins })
       }
       if (pathname === '/api/owner/game-settings' && req.method === 'GET') {
@@ -648,7 +704,7 @@ const server = http.createServer(async (req, res) => {
             }
           }
         }
-        commit('settings')
+        await commit('settings')
         for (const promoted of promotedPlayers) {
           void bot.api.sendMessage(promoted.userId, `Игровой режим снова доступен. Вы автоматически зарегистрированы в турнире «${promoted.title}».`).catch(() => {})
         }
@@ -679,7 +735,7 @@ const server = http.createServer(async (req, res) => {
         const tid = Number(decodeURIComponent(bm[1])); if (!tid) return sendJson(res, 400, { error: 'Неверный ID' }); if (tid === OWNER_ID) return sendJson(res, 400, { error: 'Владельца нельзя' })
         const b = await readJsonBody(req); const banned = !!b.banned
         if (banned) { if (!db.banned.includes(tid)) db.banned.push(tid); db.globalAdmins = (db.globalAdmins || []).filter((id) => id !== tid); for (const tournament of db.tournaments) tournament.admins = (tournament.admins || []).filter((id) => id !== tid); logAudit(user.id, 'user.ban', { targetId: tid }) } else { db.banned = db.banned.filter((x) => x !== tid); logAudit(user.id, 'user.unban', { targetId: tid }) }
-        commit('users'); return sendJson(res, 200, { ok: true })
+        await commit('users'); return sendJson(res, 200, { ok: true })
       }
       const mm = pathname.match(/^\/api\/owner\/users\/([^/]+)\/mute$/)
       if (mm && req.method === 'POST') {
@@ -687,7 +743,7 @@ const server = http.createServer(async (req, res) => {
         const tid = Number(decodeURIComponent(mm[1])); if (!tid) return sendJson(res, 400, { error: 'Неверный ID' })
         const b = await readJsonBody(req); const muted = !!b.muted; db.muted = db.muted || []
         if (muted) { if (!db.muted.includes(tid)) db.muted.push(tid); logAudit(user.id, 'user.mute', { targetId: tid }) } else { db.muted = db.muted.filter((x) => x !== tid); logAudit(user.id, 'user.unmute', { targetId: tid }) }
-        commit('users'); return sendJson(res, 200, { ok: true })
+        await commit('users'); return sendJson(res, 200, { ok: true })
       }
       if (pathname === '/api/owner/audit' && req.method === 'GET') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
@@ -706,14 +762,20 @@ const server = http.createServer(async (req, res) => {
     fs.createReadStream(filePath).pipe(res)
   } catch (err) {
     console.error('HTTP error:', err)
-    if (!res.headersSent) { res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: 'Internal Server Error' })) }
+    if (!res.headersSent) {
+      const conflict = err?.code === 'STATE_REVISION_CONFLICT'
+      res.writeHead(conflict ? 409 : 500, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ error: conflict ? err.message : 'Internal Server Error' }))
+    }
+  } finally {
+    releaseStateLock?.()
   }
 })
 
 const PORT = Number(process.env.PORT) || 3000
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`HTTP server started on port ${PORT}`)
-  console.log(`Mini App version: v12`)
+  console.log(`Mini App version: v15`)
   console.log(`Владелец: ${OWNER_USERNAME} (${OWNER_ID})`)
 })
 

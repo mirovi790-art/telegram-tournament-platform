@@ -227,7 +227,17 @@ const server = http.createServer(async (req, res) => {
         const gt = ['poker', 'durak', 'wheel'].includes(b.gameType) ? b.gameType : 'wheel'; const vis = b.visibility === 'private' ? 'private' : 'public'
         const parsedStart = b.startAt ? new Date(b.startAt) : new Date()
         if (Number.isNaN(parsedStart.getTime())) return sendJson(res, 400, { error: 'Некорректная дата начала турнира' })
-        const t = { id: crypto.randomUUID(), title, description: String(b.description || '').trim(), rules: '', gameType: gt, status: parsedStart.getTime() > Date.now() ? 'scheduled' : 'open', visibility: vis, joinRequests: [], startAt: parsedStart.toISOString(), endAt: null, createdBy: user.id, admins: [], participants: [], createdAt: new Date().toISOString(), maxPlayers: gt === 'poker' ? MAX_POKER_PLAYERS : gt === 'durak' ? 6 : 50, pokerConfig: { startingStack: 1000, smallBlind: 10, bigBlind: 20, maxPlayers: MAX_POKER_PLAYERS }, pokerStacks: null, gameState: null, finalStandings: null }
+        const rawPokerConfig = b.pokerConfig && typeof b.pokerConfig === 'object' ? b.pokerConfig : {}
+        const pokerConfig = {
+          startingStack: rawPokerConfig.startingStack == null ? 1000 : Number(rawPokerConfig.startingStack),
+          smallBlind: rawPokerConfig.smallBlind == null ? 10 : Number(rawPokerConfig.smallBlind),
+          bigBlind: rawPokerConfig.bigBlind == null ? 20 : Number(rawPokerConfig.bigBlind),
+          maxPlayers: MAX_POKER_PLAYERS
+        }
+        if (gt === 'poker' && (!Number.isSafeInteger(pokerConfig.startingStack) || pokerConfig.startingStack < 1 || pokerConfig.startingStack > 1000000 || !Number.isSafeInteger(pokerConfig.smallBlind) || pokerConfig.smallBlind < 1 || pokerConfig.smallBlind > 1000000 || !Number.isSafeInteger(pokerConfig.bigBlind) || pokerConfig.bigBlind < 2 || pokerConfig.bigBlind > 1000000 || pokerConfig.smallBlind >= pokerConfig.bigBlind)) {
+          return sendJson(res, 400, { error: 'Проверьте стек и блайнды: все значения должны быть целыми положительными числами, малый блайнд меньше большого' })
+        }
+        const t = { id: crypto.randomUUID(), title, description: String(b.description || '').trim(), rules: '', gameType: gt, status: parsedStart.getTime() > Date.now() ? 'scheduled' : 'open', visibility: vis, joinRequests: [], startAt: parsedStart.toISOString(), endAt: null, createdBy: user.id, admins: [], participants: [], createdAt: new Date().toISOString(), maxPlayers: gt === 'poker' ? MAX_POKER_PLAYERS : gt === 'durak' ? 6 : 50, pokerConfig, pokerStacks: null, gameState: null, finalStandings: null }
         db.tournaments.unshift(t); logAudit(user.id, 'tournament.create', { tournamentId: t.id, title }); commit('tournaments'); return sendJson(res, 201, { tournament: enrichTournament(t, user.id) })
       }
       const stm = pathname.match(/^\/api\/tournaments\/([^/]+)\/status$/)

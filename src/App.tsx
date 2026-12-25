@@ -445,6 +445,8 @@ function App() {
 
   useEffect(() => {
     if (!gameId) { setPokerState(null); return }
+    const tournament = tournaments.find((item) => item.id === gameId)
+    if (tournament && tournament.gameType !== 'poker') { setPokerState(null); return }
     let alive = true
     let inFlight = false
     const poll = async () => {
@@ -460,7 +462,7 @@ function App() {
     void poll()
     const timer = setInterval(() => { void poll() }, 1200)
     return () => { alive = false; clearInterval(timer) }
-  }, [gameId])
+  }, [gameId, tournaments])
 
   useEffect(() => {
     if (!gameId) { setDurakState(null); return }
@@ -490,7 +492,10 @@ function App() {
     const t = tournaments.find((x) => x.id === gameId)
     if (!t) return
     if (t.status === 'finished' || t.status === 'cancelled') {
-      const tid = gameId; setGameId(null); setPokerState(null); setDurakState(null); setLobbyId(tid); setLobbyTab('tournaments'); showTempNotice('Турнир завершён')
+      const tid = gameId; setGameId(null); setPokerState(null); setDurakState(null)
+      if (t.gameType === 'poker') { setLobbyId(tid); setLobbyTab('tournaments') }
+      else { setSelectedId(tid) }
+      showTempNotice('Турнир завершён')
     }
   }, [tournaments, gameId])
 

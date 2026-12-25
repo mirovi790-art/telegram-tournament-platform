@@ -15,7 +15,7 @@ import { buildOwnerStatistics } from './owner-stats.js'
 import { defaultPlatformSettings, normalizePlatformSettings, updateGameAvailability, isGameEnabled } from './platform-settings.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { createWheelGame, getWheelPublicState, getWheelStandings, spinWheel } from './wheel-engine.js'
-import { MAX_POKER_TOURNAMENT_PLAYERS, MAX_POKER_TOURNAMENT_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, getPokerTableForPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerTournament, updateStacksFromGame } from './poker-engine.js'
+import { MAX_POKER_PLAYERS, MAX_POKER_TOURNAMENT_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, getPokerTableForPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerTournament, updateStacksFromGame } from './poker-engine.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -595,7 +595,7 @@ const server = http.createServer(async (req, res) => {
       const psm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
       if (psm && req.method === 'GET') {
         const id = decodeURIComponent(psm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
-        if (!canViewTournament(t, user.id)) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
         const viewerTable = getPokerTableForPlayer(t, user.id)
         const gs = viewerTable?.gameState || t.gameState
         const pokerConfig = normalizePokerConfig(t)

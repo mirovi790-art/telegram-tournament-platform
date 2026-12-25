@@ -6,6 +6,7 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
 import { canViewTournament } from './security.js'
+import { canCreateTournament, getUserRole } from './roles.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
 
@@ -46,7 +47,7 @@ if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
 }
 
 function defaultDb() {
-  return { users: {}, tournaments: [], banned: [], muted: [], announcements: [{ id: 'ann-1', text: 'Добро пожаловать на платформу турниров!', createdAt: new Date().toISOString() }], auditLog: [] }
+  return { users: {}, tournaments: [], banned: [], globalAdmins: [], muted: [], announcements: [{ id: 'ann-1', text: 'Добро пожаловать на платформу турниров!', createdAt: new Date().toISOString() }], auditLog: [] }
 }
 function loadDb() {
   try {
@@ -60,7 +61,7 @@ function loadDb() {
         }
         return t
       })
-      const restored = { ...defaultDb(), ...p, users: p.users || {}, tournaments, banned: p.banned || [], muted: p.muted || [], announcements: p.announcements || [], auditLog: p.auditLog || [] }
+      const restored = { ...defaultDb(), ...p, users: p.users || {}, tournaments, banned: p.banned || [], globalAdmins: Array.isArray(p.globalAdmins) ? [...new Set(p.globalAdmins.map(Number).filter(Number.isSafeInteger))] : [], muted: p.muted || [], announcements: p.announcements || [], auditLog: p.auditLog || [] }
       if (recoveredPrematureResults) fs.writeFileSync(DATA_FILE, JSON.stringify(restored, null, 2), 'utf-8')
       return restored
     }
@@ -107,7 +108,7 @@ function getAuthUser(req) {
   const ch = !ex || ex.firstName !== upd.firstName || ex.username !== upd.username || ex.lastName !== upd.lastName || ex.photoUrl !== upd.photoUrl
   db.users[id] = upd; if (ch) saveDb(db); return upd
 }
-function getRole(uid) { if (uid === OWNER_ID) return 'owner'; if (db.banned.includes(uid)) return 'banned'; if (db.tournaments.some((t) => Array.isArray(t.admins) && t.admins.includes(uid))) return 'admin'; return 'participant' }
+function getRole(uid) { return getUserRole(uid, { ownerId: OWNER_ID, banned: db.banned, globalAdmins: db.globalAdmins || [], tournaments: db.tournaments }) }
 function userInfo(uid) { const u = db.users[uid]; return { id: uid, firstName: u?.firstName || `Игрок #${String(uid).slice(-4)}`, username: u?.username || '', photoUrl: u?.photoUrl || '' } }
 function enrichTournament(t, vid) {
   if (t.gameType === 'poker') normalizePokerConfig(t)
@@ -205,7 +206,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { tournaments: list })
       }
       if (pathname === '/api/tournaments' && req.method === 'POST') {
-        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
+        if (!canCreateTournament(user.id, OWNER_ID, db.globalAdmins || [])) return sendJson(res, 403, { error: 'Создавать турниры может только владелец или глобальный администратор' })
         const b = await readJsonBody(req); const title = String(b.title || '').trim(); if (!title) return sendJson(res, 400, { error: 'Укажите название' })
         const gt = ['poker', 'durak', 'wheel'].includes(b.gameType) ? b.gameType : 'wheel'; const vis = b.visibility === 'private' ? 'private' : 'public'
         const parsedStart = b.startAt ? new Date(b.startAt) : new Date()
@@ -445,12 +446,32 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ok: true })
         } catch (e) { return sendJson(res, 400, { error: e.message }) }
       }
+      if (pathname === '/api/owner/admins' && req.method === 'POST') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец может назначать глобальных администраторов' })
+        const b = await readJsonBody(req)
+        const action = b.action
+        if (!['add', 'remove'].includes(action)) return sendJson(res, 400, { error: 'Недопустимое действие' })
+        const target = resolveUserQuery(b.query || b.userId)
+        if (!target) return sendJson(res, 404, { error: 'Пользователь не найден' })
+        if (target.id === OWNER_ID) return sendJson(res, 400, { error: 'Владелец не может быть назначен администратором' })
+        db.globalAdmins = Array.isArray(db.globalAdmins) ? db.globalAdmins : []
+        if (action === 'add') {
+          if (db.banned.includes(target.id)) return sendJson(res, 400, { error: 'Сначала снимите блокировку с пользователя' })
+          if (!db.globalAdmins.includes(target.id)) db.globalAdmins.push(target.id)
+          logAudit(user.id, 'global_admin.add', { targetId: target.id })
+        } else {
+          db.globalAdmins = db.globalAdmins.filter((id) => id !== target.id)
+          logAudit(user.id, 'global_admin.remove', { targetId: target.id })
+        }
+        commit('admins')
+        return sendJson(res, 200, { ok: true, globalAdmins: db.globalAdmins })
+      }
       if (pathname === '/api/owner/users' && req.method === 'GET') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
         const q = (urlObj.searchParams.get('q') || '').trim().toLowerCase(); let list = Object.values(db.users)
         if (q) { const uq = q.replace(/^@/, ''); list = list.filter((u) => String(u.id).includes(uq) || (u.username || '').toLowerCase().includes(uq) || `${u.firstName || ''} ${u.lastName || ''}`.toLowerCase().includes(q)) }
         list = list.sort((a, b) => (b.lastSeenAt || '').localeCompare(a.lastSeenAt || '')).slice(0, 40)
-        return sendJson(res, 200, { users: list.map((u) => ({ id: u.id, firstName: u.firstName || `Игрок #${String(u.id).slice(-4)}`, lastName: u.lastName || '', username: u.username || '', photoUrl: u.photoUrl || '', banned: db.banned.includes(u.id), muted: (db.muted || []).includes(u.id), isOwner: u.id === OWNER_ID })) })
+        return sendJson(res, 200, { users: list.map((u) => ({ id: u.id, firstName: u.firstName || `Игрок #${String(u.id).slice(-4)}`, lastName: u.lastName || '', username: u.username || '', photoUrl: u.photoUrl || '', banned: db.banned.includes(u.id), muted: (db.muted || []).includes(u.id), globalAdmin: (db.globalAdmins || []).includes(u.id), isOwner: u.id === OWNER_ID })) })
       }
       const bm = pathname.match(/^\/api\/owner\/users\/([^/]+)\/ban$/)
       if (bm && req.method === 'POST') {

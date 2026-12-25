@@ -8,6 +8,7 @@ import { execSync } from 'node:child_process'
 import { canViewTournament } from './security.js'
 import { canCreateTournament, getUserRole } from './roles.js'
 import { startScheduledTournament } from './schedule.js'
+import { addToWaitlist, promoteFromWaitlist, removeFromWaitlist, tournamentCapacity } from './registration.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { createWheelGame, getWheelPublicState, getWheelStandings, spinWheel } from './wheel-engine.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
@@ -57,7 +58,7 @@ function loadDb() {
       const p = JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'))
       let recoveredPrematureResults = false
       const tournaments = (p.tournaments || []).map((raw) => {
-        const t = { ...raw, visibility: raw.visibility || 'public', joinRequests: raw.joinRequests || [], finalStandings: raw.finalStandings || null, participants: Array.isArray(raw.participants) ? raw.participants : [] }
+        const t = { ...raw, visibility: raw.visibility || 'public', joinRequests: raw.joinRequests || [], waitlist: Array.isArray(raw.waitlist) ? raw.waitlist : [], finalStandings: raw.finalStandings || null, participants: Array.isArray(raw.participants) ? raw.participants : [] }
         if (t.gameType === 'poker' && recoverPrematurelyFinishedTournament(t)) {
           recoveredPrematureResults = true
         }
@@ -115,8 +116,10 @@ function userInfo(uid) { const u = db.users[uid]; return { id: uid, firstName: u
 function enrichTournament(t, vid) {
   if (t.gameType === 'poker') normalizePokerConfig(t)
   const jr = t.joinRequests || []; const mr = jr.find((r) => r.userId === vid)
+  const wl = Array.isArray(t.waitlist) ? t.waitlist : []
+  const myWaitIndex = wl.findIndex((entry) => Number(entry.userId) === Number(vid))
   const cm = vid === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(vid)) || t.createdBy === vid
-  return { ...t, maxPlayers: t.gameType === 'poker' ? (t.pokerConfig?.maxPlayers || MAX_POKER_PLAYERS) : (t.maxPlayers || 50), joinRequests: undefined, gameState: undefined, pokerStacks: undefined, participantsCount: t.participants.length, participantsInfo: t.participants.map(userInfo), adminsInfo: (t.admins || []).map(userInfo), creatorInfo: userInfo(t.createdBy), joinRequestsCount: jr.length, joinRequestsInfo: cm ? jr.map((r) => ({ ...userInfo(r.userId), createdAt: r.createdAt })) : undefined, myRequestStatus: mr ? 'pending' : null, joined: t.participants.includes(vid), canManage: cm, isCreator: t.createdBy === vid, finalStandings: t.finalStandings || null }
+  return { ...t, maxPlayers: t.gameType === 'poker' ? (t.pokerConfig?.maxPlayers || MAX_POKER_PLAYERS) : (t.maxPlayers || 50), joinRequests: undefined, waitlist: undefined, gameState: undefined, pokerStacks: undefined, participantsCount: t.participants.length, participantsInfo: t.participants.map(userInfo), adminsInfo: (t.admins || []).map(userInfo), creatorInfo: userInfo(t.createdBy), joinRequestsCount: jr.length, joinRequestsInfo: cm ? jr.map((r) => ({ ...userInfo(r.userId), createdAt: r.createdAt })) : undefined, waitlistCount: wl.length, waitlistInfo: cm ? wl.map((entry) => ({ ...userInfo(entry.userId), createdAt: entry.createdAt })) : undefined, waitlisted: myWaitIndex >= 0, waitlistPosition: myWaitIndex >= 0 ? myWaitIndex + 1 : null, myRequestStatus: mr ? 'pending' : null, joined: t.participants.includes(vid), canManage: cm, isCreator: t.createdBy === vid, finalStandings: t.finalStandings || null }
 }
 function resolveUserQuery(rq) {
   const q = String(rq || '').trim(); if (!q) return null
@@ -306,16 +309,30 @@ const server = http.createServer(async (req, res) => {
         commit(t.gameType === 'poker' && t.status === 'live' ? 'poker' : 'tournaments')
         return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
-      const jm = pathname.match(/^\/api\/tournaments\/([^/]+)\/join$/)
+      const jm = pathname.match(/^\\/api\\/tournaments\\/([^/]+)\\/join$/)
       if (jm && req.method === 'POST') {
         const id = decodeURIComponent(jm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (t.status !== 'open' && t.status !== 'scheduled') return sendJson(res, 400, { error: 'Запись закрыта' })
-        const maxPlayers = t.gameType === 'poker' ? MAX_POKER_PLAYERS : Number(t.maxPlayers) || 50
-        if (!t.participants.includes(user.id) && t.participants.length >= maxPlayers) return sendJson(res, 400, { error: 'Свободных мест больше нет' })
         const cm = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (t.visibility === 'private' && !cm) return sendJson(res, 403, { error: 'Закрытый турнир. Подайте заявку.' })
-        if (!t.participants.includes(user.id)) { t.participants.push(user.id); logAudit(user.id, 'tournament.join', { tournamentId: t.id }); commit('tournaments') }
-        return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
+        t.waitlist = Array.isArray(t.waitlist) ? t.waitlist : []
+        const wasWaitlisted = t.waitlist.some((entry) => Number(entry.userId) === user.id)
+        const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
+        const capacity = tournamentCapacity(t, MAX_POKER_PLAYERS)
+        if (!t.participants.includes(user.id) && t.participants.length >= capacity) {
+          const queued = addToWaitlist(t, user.id)
+          logAudit(user.id, queued.added ? 'tournament.waitlist.join' : 'tournament.waitlist.already', { tournamentId: t.id, position: queued.position })
+          commit('waitlist')
+          return sendJson(res, 202, { waitlisted: true, position: queued.position, tournament: enrichTournament(t, user.id) })
+        }
+        if (!t.participants.includes(user.id)) {
+          removeFromWaitlist(t, user.id)
+          t.participants.push(user.id)
+          logAudit(user.id, 'tournament.join', { tournamentId: t.id })
+        }
+        if (promotedId || !t.participants.includes(user.id) || wasWaitlisted) commit('tournaments')
+        else commit('tournaments')
+        return sendJson(res, 200, { waitlisted: false, tournament: enrichTournament(t, user.id) })
       }
       const apm = pathname.match(/^\/api\/tournaments\/([^/]+)\/apply$/)
       if (apm && req.method === 'POST') {
@@ -350,7 +367,18 @@ const server = http.createServer(async (req, res) => {
         if (!cm) return sendJson(res, 403, { error: 'Нет прав' })
         const b = await readJsonBody(req); const tid = Number(b.userId); if (!tid) return sendJson(res, 400, { error: 'Неверный ID' })
         if (tid === OWNER_ID) return sendJson(res, 400, { error: 'Нельзя кикнуть владельца' })
-        if (t.status !== 'live') t.participants = t.participants.filter((uid) => uid !== tid)
+        if (t.status !== 'live') {
+          const wasParticipant = t.participants.includes(tid)
+          t.participants = t.participants.filter((uid) => uid !== tid)
+          if (wasParticipant) {
+            const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
+            if (promotedId) {
+              logAudit(user.id, 'tournament.waitlist.promote', { tournamentId: t.id, targetId: promotedId })
+              void bot.api.sendMessage(promotedId, `Освободилось место в турнире «${t.title}». Вы автоматически зарегистрированы.`).catch(() => {})
+            }
+          }
+        }
+        removeFromWaitlist(t, tid)
         t.admins = (t.admins || []).filter((uid) => uid !== tid)
         t.joinRequests = (t.joinRequests || []).filter((r) => r.userId !== tid)
         if (t.gameType === 'poker' && t.status === 'live') {
@@ -363,11 +391,24 @@ const server = http.createServer(async (req, res) => {
         } else if (t.pokerStacks) delete t.pokerStacks[tid]
         logAudit(user.id, 'tournament.kick', { tournamentId: t.id, targetId: tid }); commit('tournaments'); return sendJson(res, 200, { ok: true })
       }
-      const lvm = pathname.match(/^\/api\/tournaments\/([^/]+)\/leave$/)
+      const lvm = pathname.match(/^\\/api\\/tournaments\\/([^/]+)\\/leave$/)
       if (lvm && req.method === 'POST') {
         const id = decodeURIComponent(lvm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (t.status === 'live' || t.status === 'finished') return sendJson(res, 400, { error: 'Нельзя выйти' })
-        t.participants = t.participants.filter((uid) => uid !== user.id); logAudit(user.id, 'tournament.leave', { tournamentId: t.id }); commit('tournaments'); return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
+        const wasParticipant = t.participants.includes(user.id)
+        const wasWaitlisted = removeFromWaitlist(t, user.id)
+        if (!wasParticipant && !wasWaitlisted) return sendJson(res, 400, { error: 'Вы не зарегистрированы и не находитесь в очереди' })
+        if (wasParticipant) {
+          t.participants = t.participants.filter((uid) => uid !== user.id)
+          const promotedId = promoteFromWaitlist(t, { pokerMax: MAX_POKER_PLAYERS, eligible: (uid) => !db.banned.includes(uid) })
+          if (promotedId) {
+            logAudit(user.id, 'tournament.waitlist.promote', { tournamentId: t.id, targetId: promotedId })
+            void bot.api.sendMessage(promotedId, `Освободилось место в турнире «${t.title}». Вы автоматически зарегистрированы.`).catch(() => {})
+          }
+        }
+        logAudit(user.id, wasParticipant ? 'tournament.leave' : 'tournament.waitlist.leave', { tournamentId: t.id })
+        commit('tournaments')
+        return sendJson(res, 200, { tournament: enrichTournament(t, user.id), wasWaitlisted })
       }
       const adm2 = pathname.match(/^\/api\/tournaments\/([^/]+)\/admins$/)
       if (adm2 && req.method === 'PATCH') {

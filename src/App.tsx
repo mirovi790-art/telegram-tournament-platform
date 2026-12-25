@@ -46,7 +46,7 @@ interface ConfirmState { open: boolean; title: string; message: string; onConfir
 const APP_VERSION = 'v12'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо фортуны', poker: 'Texas Hold’em', durak: 'Дурак' }
-const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически' }
+const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически', 'tournament.waitlist.join': 'Вход в очередь ожидания', 'tournament.waitlist.already': 'Повторный запрос очереди', 'tournament.waitlist.leave': 'Выход из очереди', 'tournament.waitlist.promote': 'Игрок приглашён из очереди' }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const initData = WebApp.initData || ''
@@ -729,16 +729,17 @@ function App() {
                     : <button className="secondary-btn lobby-entry-btn" onClick={() => setSelectedId(t.id)}>Подробнее <span aria-hidden="true">↗</span></button>}
                   {t.status === 'finished' && <button className="orange-btn action-wide" onClick={() => setStandingsId(t.id)}>Итоги турнира</button>}
                   {(t.canManage || me?.isOwner) && <button className="secondary-btn action-wide" onClick={() => setSelectedId(t.id)}>Управление</button>}
-                  {me?.authenticated && me.role !== 'banned' && canJoin && (
+                  {me?.authenticated && me.role !== 'banned' && t.waitlisted && (
+                    <button className="warning-btn action-wide" onClick={() => handleLeave(t.id)}>Очередь №{t.waitlistPosition || '—'} · Отменить ожидание</button>
+                  )}
+                  {me?.authenticated && me.role !== 'banned' && canJoin && !t.waitlisted && (
                     t.joined
                       ? <button className="warning-btn action-wide" onClick={() => handleLeave(t.id)}>Вы участник · Выйти</button>
-                      : t.waitlisted
-                        ? <button className="warning-btn action-wide" onClick={() => handleLeave(t.id)}>Очередь №{t.waitlistPosition || '—'} · Отменить</button>
-                        : direct
-                          ? <button className="green-btn action-wide" onClick={() => handleJoin(t.id)}>Участвовать</button>
-                          : t.myRequestStatus === 'pending'
-                            ? <div className="pending-pill action-wide">Заявка отправлена</div>
-                            : <button className="orange-btn action-wide" onClick={() => handleApply(t.id)}>Подать заявку</button>
+                      : direct
+                        ? <button className="green-btn action-wide" onClick={() => handleJoin(t.id)}>Участвовать</button>
+                        : t.myRequestStatus === 'pending'
+                          ? <div className="pending-pill action-wide">Заявка отправлена</div>
+                          : <button className="orange-btn action-wide" onClick={() => handleApply(t.id)}>Подать заявку</button>
                   )}
                   {t.status === 'live' && t.gameType === 'poker' && (t.joined || t.canManage) && <button className="green-btn action-wide" onClick={() => { setLobbyId(null); setGameId(t.id) }}>Сесть за стол</button>}
                 </div>
@@ -829,12 +830,13 @@ function App() {
                           <div className="stat-box-v7"><div className="stat-label-v7">Макс. игроков</div><div className="stat-value-v7">{lt.maxPlayers || (lt.gameType === 'poker' ? 8 : 50)}</div></div>
                         </div>
                         <div className="host-box-v7"><div className="host-label-v7">Хост</div><div className="host-name-v7">{lt.creatorInfo?.firstName || 'Владелец'}</div></div>
-                        {me?.authenticated && me.role !== 'banned' && isOpen && (
-                          lt.joined ? null
-                            : lt.waitlisted ? <div className="pending-v7">Очередь ожидания · место {lt.waitlistPosition || '—'} <button className="small-btn" onClick={() => handleLeave(lt.id)}>Отменить</button></div>
-                              : direct ? <button className="join-btn-v7" onClick={() => handleJoin(lt.id)}>Присоединиться</button>
-                                : lt.myRequestStatus === 'pending' ? <div className="pending-v7">Заявка отправлена</div>
-                                  : <button className="join-btn-v7" onClick={() => handleApply(lt.id)}>Присоединиться</button>
+                        {me?.authenticated && me.role !== 'banned' && lt.waitlisted && (
+                          <div className="pending-v7">Очередь ожидания · место {lt.waitlistPosition || '—'} <button className="small-btn" onClick={() => handleLeave(lt.id)}>Отменить</button></div>
+                        )}
+                        {me?.authenticated && me.role !== 'banned' && isOpen && !lt.joined && !lt.waitlisted && (
+                          direct ? <button className="join-btn-v7" onClick={() => handleJoin(lt.id)}>Присоединиться</button>
+                            : lt.myRequestStatus === 'pending' ? <div className="pending-v7">Заявка отправлена</div>
+                              : <button className="join-btn-v7" onClick={() => handleApply(lt.id)}>Присоединиться</button>
                         )}
                         {isLive && lt.finishRequested && <div className="pending-v7">Завершение после текущей раздачи</div>}
                         {isLive && (lt.joined || lt.canManage) && <button className="join-btn-v7" onClick={() => { setLobbyId(null); setGameId(lt.id) }}>Сесть за стол</button>}

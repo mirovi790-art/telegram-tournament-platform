@@ -10,6 +10,7 @@ import { canCreateTournament, getUserRole } from './roles.js'
 import { startScheduledTournament } from './schedule.js'
 import { addToWaitlist, promoteFromWaitlist, removeFromWaitlist, tournamentCapacity } from './registration.js'
 import { normalizePlaceRewards, normalizeTournamentDescription, normalizeTournamentRules } from './tournament-config.js'
+import { archiveTournament, restoreTournament, permanentlyDeleteArchivedTournament } from './tournament-archive.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
 import { createWheelGame, getWheelPublicState, getWheelStandings, spinWheel } from './wheel-engine.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
@@ -138,6 +139,7 @@ setInterval(() => {
   let changed = false
   const now = Date.now()
   for (const tournament of db.tournaments) {
+    if (tournament.archivedAt) continue
     if (tournament.status === 'scheduled') {
       try {
         if (startScheduledTournament(tournament, { now, userExists: (pid) => !!db.users[pid] })) {
@@ -224,6 +226,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/tournaments' && req.method === 'GET') {
         const list = db.tournaments
           .filter((t) => {
+            if (t.archivedAt) return false
             const canManage = user.id === OWNER_ID || t.createdBy === user.id || (Array.isArray(t.admins) && t.admins.includes(user.id))
             // A global tournament-admin role must not expose every private tournament.
             return canViewTournament(t, user.id, OWNER_ID) && (t.status !== 'draft' || canManage)
@@ -255,7 +258,7 @@ const server = http.createServer(async (req, res) => {
       }
       const stm = pathname.match(/^\/api\/tournaments\/([^/]+)\/status$/)
       if (stm && req.method === 'PATCH') {
-        const id = decodeURIComponent(stm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const id = decodeURIComponent(stm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t || t.archivedAt) return sendJson(res, 404, { error: 'Турнир не найден' })
         const canManage = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (!canManage) return sendJson(res, 403, { error: 'Нет прав' })
         const b = await readJsonBody(req)
@@ -320,7 +323,7 @@ const server = http.createServer(async (req, res) => {
       }
       const jm = pathname.match(/^\/api\/tournaments\/([^/]+)\/join$/)
       if (jm && req.method === 'POST') {
-        const id = decodeURIComponent(jm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const id = decodeURIComponent(jm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t || t.archivedAt) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (t.status !== 'open' && t.status !== 'scheduled') return sendJson(res, 400, { error: 'Запись закрыта' })
         const cm = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (t.visibility === 'private' && !cm) return sendJson(res, 403, { error: 'Закрытый турнир. Подайте заявку.' })
@@ -353,7 +356,7 @@ const server = http.createServer(async (req, res) => {
       }
       const apm = pathname.match(/^\/api\/tournaments\/([^/]+)\/apply$/)
       if (apm && req.method === 'POST') {
-        const id = decodeURIComponent(apm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const id = decodeURIComponent(apm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t || t.archivedAt) return sendJson(res, 404, { error: 'Турнир не найден' })
         if (t.status !== 'open' && t.status !== 'scheduled') return sendJson(res, 400, { error: 'Запись закрыта' })
         if (t.visibility !== 'private') return sendJson(res, 400, { error: 'Открытый турнир, вступайте напрямую' })
         if (t.participants.includes(user.id)) return sendJson(res, 400, { error: 'Вы уже участник' })
@@ -366,7 +369,7 @@ const server = http.createServer(async (req, res) => {
       const rqm = pathname.match(/^\/api\/tournaments\/([^/]+)\/requests\/([^/]+)\/(approve|reject)$/)
       if (rqm && req.method === 'POST') {
         const id = decodeURIComponent(rqm[1]); const tid = Number(decodeURIComponent(rqm[2])); const act = rqm[3]
-        const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const t = db.tournaments.find((x) => x.id === id); if (!t || t.archivedAt) return sendJson(res, 404, { error: 'Турнир не найден' })
         const cm = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (!cm) return sendJson(res, 403, { error: 'Нет прав' })
         if (t.status !== 'open' && t.status !== 'scheduled') return sendJson(res, 400, { error: 'Регистрация уже закрыта' })
@@ -379,7 +382,7 @@ const server = http.createServer(async (req, res) => {
       }
       const km = pathname.match(/^\/api\/tournaments\/([^/]+)\/kick$/)
       if (km && req.method === 'POST') {
-        const id = decodeURIComponent(km[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const id = decodeURIComponent(km[1]); const t = db.tournaments.find((x) => x.id === id); if (!t || t.archivedAt) return sendJson(res, 404, { error: 'Турнир не найден' })
         const cm = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (!cm) return sendJson(res, 403, { error: 'Нет прав' })
         const b = await readJsonBody(req); const tid = Number(b.userId); if (!tid) return sendJson(res, 400, { error: 'Неверный ID' })
@@ -410,7 +413,7 @@ const server = http.createServer(async (req, res) => {
       }
       const lvm = pathname.match(/^\/api\/tournaments\/([^/]+)\/leave$/)
       if (lvm && req.method === 'POST') {
-        const id = decodeURIComponent(lvm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const id = decodeURIComponent(lvm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t || t.archivedAt) return sendJson(res, 404, { error: 'Турнир не найден' })
         const wasParticipant = t.participants.includes(user.id)
         if (wasParticipant && (t.status === 'live' || t.status === 'finished')) return sendJson(res, 400, { error: 'Нельзя выйти из уже начавшегося турнира' })
         const wasWaitlisted = removeFromWaitlist(t, user.id)
@@ -430,7 +433,7 @@ const server = http.createServer(async (req, res) => {
       const adm2 = pathname.match(/^\/api\/tournaments\/([^/]+)\/admins$/)
       if (adm2 && req.method === 'PATCH') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
-        const id = decodeURIComponent(adm2[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const id = decodeURIComponent(adm2[1]); const t = db.tournaments.find((x) => x.id === id); if (!t || t.archivedAt) return sendJson(res, 404, { error: 'Турнир не найден' })
         const b = await readJsonBody(req); const act = b.action === 'remove' ? 'remove' : 'add'; const tg = resolveUserQuery(b.query)
         if (!tg) return sendJson(res, 404, { error: 'Пользователь не найден' })
         if (tg.id === OWNER_ID) return sendJson(res, 400, { error: 'Владелец не нуждается' })
@@ -439,12 +442,38 @@ const server = http.createServer(async (req, res) => {
         else { t.admins = t.admins.filter((x) => x !== tg.id); logAudit(user.id, 'tournament.admin.remove', { tournamentId: t.id, targetId: tg.id }) }
         commit('tournaments'); return sendJson(res, 200, { tournament: enrichTournament(t, user.id) })
       }
+      const restoreMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/restore$/)
+      if (restoreMatch && req.method === 'POST') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Восстановить турнир может только владелец' })
+        const id = decodeURIComponent(restoreMatch[1])
+        const t = db.tournaments.find((item) => item.id === id)
+        if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const result = restoreTournament(t)
+        if (!result.ok) return sendJson(res, 400, { error: result.error })
+        logAudit(user.id, 'tournament.restore', { tournamentId: id, title: t.title })
+        commit('tournaments')
+        return sendJson(res, 200, { ok: true, tournament: enrichTournament(t, user.id) })
+      }
+      const permanentMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/permanent$/)
+      if (permanentMatch && req.method === 'DELETE') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Окончательно удалить турнир может только владелец' })
+        const id = decodeURIComponent(permanentMatch[1])
+        const result = permanentlyDeleteArchivedTournament(db.tournaments, id)
+        if (!result.ok) return sendJson(res, result.code === 'not_found' ? 404 : 400, { error: result.error })
+        logAudit(user.id, 'tournament.delete_permanent', { tournamentId: id, title: result.tournament.title })
+        commit('tournaments')
+        return sendJson(res, 200, { ok: true })
+      }
       const dm = pathname.match(/^\/api\/tournaments\/([^/]+)$/)
       if (dm && req.method === 'DELETE') {
-        const id = decodeURIComponent(dm[1]); const idx = db.tournaments.findIndex((x) => x.id === id); if (idx === -1) return sendJson(res, 404, { error: 'Турнир не найден' })
-        const t = db.tournaments[idx]; const cm = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
+        const id = decodeURIComponent(dm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t || t.archivedAt) return sendJson(res, 404, { error: 'Турнир не найден' })
+        const cm = user.id === OWNER_ID || (Array.isArray(t.admins) && t.admins.includes(user.id)) || t.createdBy === user.id
         if (!cm) return sendJson(res, 403, { error: 'Нет прав' })
-        db.tournaments.splice(idx, 1); logAudit(user.id, 'tournament.delete', { tournamentId: id, title: t.title }); commit('tournaments'); return sendJson(res, 200, { ok: true })
+        const result = archiveTournament(t, user.id)
+        if (!result.ok) return sendJson(res, 400, { error: result.error })
+        logAudit(user.id, 'tournament.archive', { tournamentId: id, title: t.title })
+        commit('tournaments')
+        return sendJson(res, 200, { ok: true, archived: true })
       }
       const lbm = pathname.match(/^\/api\/tournaments\/([^/]+)\/lobby$/)
       if (lbm && req.method === 'GET') {
@@ -583,6 +612,14 @@ const server = http.createServer(async (req, res) => {
         }
         commit('admins')
         return sendJson(res, 200, { ok: true, globalAdmins: db.globalAdmins })
+      }
+      if (pathname === '/api/owner/archive' && req.method === 'GET') {
+        if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
+        const archived = db.tournaments
+          .filter((t) => !!t.archivedAt)
+          .sort((a, b) => String(b.archivedAt).localeCompare(String(a.archivedAt)))
+          .map((t) => enrichTournament(t, user.id))
+        return sendJson(res, 200, { tournaments: archived })
       }
       if (pathname === '/api/owner/users' && req.method === 'GET') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })

@@ -631,8 +631,28 @@ const server = http.createServer(async (req, res) => {
         if (!result.ok) return sendJson(res, 400, { error: result.error })
         db.settings = result.settings
         logAudit(user.id, 'game.availability', { gameType: b.gameType, enabled: b.enabled })
+        const promotedPlayers = []
+        if (b.enabled) {
+          for (const tournament of db.tournaments) {
+            if (tournament.archivedAt || tournament.gameType !== b.gameType || tournament.visibility === 'private' || !['open', 'scheduled'].includes(tournament.status)) continue
+            tournament.waitlist = Array.isArray(tournament.waitlist) ? tournament.waitlist : []
+            while ((tournament.participants || []).length < tournamentCapacity(tournament, MAX_POKER_PLAYERS) && tournament.waitlist.length) {
+              const promotedId = promoteFromWaitlist(tournament, {
+                pokerMax: MAX_POKER_PLAYERS,
+                eligible: (uid) => !db.banned.includes(uid),
+                canPromote: (item) => isGameEnabled(db.settings, item.gameType)
+              })
+              if (!promotedId) break
+              promotedPlayers.push({ userId: promotedId, tournamentId: tournament.id, title: tournament.title })
+              logAudit(user.id, 'tournament.waitlist.promote', { tournamentId: tournament.id, targetId: promotedId, reason: 'game_reenabled' })
+            }
+          }
+        }
         commit('settings')
-        return sendJson(res, 200, { ok: true, settings: db.settings })
+        for (const promoted of promotedPlayers) {
+          void bot.api.sendMessage(promoted.userId, `Игровой режим снова доступен. Вы автоматически зарегистрированы в турнире «${promoted.title}».`).catch(() => {})
+        }
+        return sendJson(res, 200, { ok: true, settings: db.settings, promotedCount: promotedPlayers.length })
       }
       if (pathname === '/api/owner/stats' && req.method === 'GET') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })

@@ -394,7 +394,7 @@ function App() {
   const [newSmallBlind, setNewSmallBlind] = useState(10)
   const [newBigBlind, setNewBigBlind] = useState(20)
   const [newVisibility, setNewVisibility] = useState<'public' | 'private'>('public')
-  const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit' | 'archive' | 'stats' | 'games'>('main')
+  const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit' | 'archive' | 'stats' | 'games' | 'backups'>('main')
   const [annText, setAnnText] = useState('')
   const [ownerUsers, setOwnerUsers] = useState<OwnerUser[]>([])
   const [archivedTournaments, setArchivedTournaments] = useState<Tournament[]>([])

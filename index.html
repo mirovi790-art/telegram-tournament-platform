@@ -544,6 +544,80 @@
         *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; scroll-behavior:auto !important; transition-duration:.01ms !important; }
       }
 
+    
+      /* ===== GLOBAL GAMES · PREMIUM CARTOON CASINO TABLE ===== */
+      .poker-v7 {
+        --table-wood-1:#b9783f; --table-wood-2:#75401f; --table-wood-3:#3e2418;
+        --table-felt-1:#16865a; --table-felt-2:#075b40;
+        background:
+          radial-gradient(ellipse at 50% 12%,rgba(143,102,190,.22),transparent 42%),
+          linear-gradient(155deg,#21162f 0%,#120d20 100%);
+      }
+      .poker-topbar-v7 { flex:0 0 auto; }
+      .poker-title-v7 { letter-spacing:.035em; text-shadow:0 2px 0 rgba(0,0,0,.24); }
+      .poker-table-wrap-v7 { isolation:isolate; }
+      .poker-felt-v7 {
+        border:clamp(13px,3.8vw,20px) solid transparent !important;
+        border-radius:48% / 28% !important;
+        background:
+          radial-gradient(ellipse at 50% 34%,rgba(255,255,255,.13),transparent 52%),
+          repeating-radial-gradient(ellipse at 47% 44%,rgba(255,255,255,.018) 0 1px,rgba(0,0,0,.018) 1px 3px),
+          radial-gradient(ellipse at 50% 42%,#19966a 0%,#0d754f 52%,#07543b 100%) padding-box,
+          linear-gradient(145deg,#e1a15e 0%,#9a5d31 18%,#63391f 52%,#b87842 78%,#472718 100%) border-box !important;
+        box-shadow:
+          0 22px 42px rgba(0,0,0,.48),
+          0 5px 0 #3b241b,
+          inset 0 0 0 2px rgba(255,222,174,.52),
+          inset 0 0 0 6px rgba(57,29,17,.78),
+          inset 0 0 0 9px rgba(229,171,103,.42),
+          inset 0 16px 28px rgba(255,255,255,.08),
+          inset 0 -24px 36px rgba(0,0,0,.24) !important;
+        overflow:hidden;
+      }
+      .poker-felt-v7::before {
+        inset:clamp(13px,3vw,20px) !important;
+        border:1.5px solid rgba(238,205,151,.55) !important;
+        border-radius:48% / 28% !important;
+        box-shadow:inset 0 0 0 3px rgba(4,45,32,.24),0 0 0 1px rgba(0,0,0,.16);
+      }
+      .poker-felt-v7::after {
+        content:""; position:absolute; inset:0; z-index:1; pointer-events:none;
+        border-radius:inherit;
+        background:
+          radial-gradient(ellipse at 50% 48%,transparent 42%,rgba(0,0,0,.12) 100%),
+          repeating-linear-gradient(118deg,rgba(255,255,255,.012) 0 1px,transparent 1px 4px);
+        mix-blend-mode:soft-light;
+      }
+      .felt-wm { z-index:2; color:rgba(236,255,243,.075) !important; text-shadow:0 2px 8px rgba(0,0,0,.1); }
+      .poker-center-v7 { z-index:4; }
+      .poker-pot-v7 {
+        background:linear-gradient(180deg,rgba(8,48,36,.88),rgba(4,35,27,.9)) !important;
+        border:1px solid rgba(230,194,132,.42) !important;
+        box-shadow:0 5px 14px rgba(0,0,0,.2),inset 0 1px rgba(255,255,255,.12);
+      }
+      .comm-slot-v7, .comm-back-v7 {
+        filter:drop-shadow(0 3px 2px rgba(0,0,0,.28));
+      }
+      .card-flip-container { filter:drop-shadow(0 3px 2px rgba(0,0,0,.3)); }
+      .seat-box-v7 {
+        background:linear-gradient(155deg,rgba(49,35,62,.97),rgba(24,18,35,.98)) !important;
+        border:1px solid rgba(229,190,126,.56) !important;
+        box-shadow:0 5px 0 rgba(35,19,17,.72),0 9px 18px rgba(0,0,0,.28),inset 0 1px rgba(255,255,255,.12) !important;
+      }
+      .seat-box-v7.is-current, .seat-v7.is-current .seat-box-v7 {
+        border-color:#f5d17e !important;
+        box-shadow:0 0 0 2px rgba(245,209,126,.2),0 0 18px rgba(245,209,126,.32),0 5px 0 rgba(35,19,17,.72) !important;
+      }
+      .poker-back-btn-v7 { box-shadow:0 4px 0 #171020,0 7px 16px rgba(0,0,0,.22) !important; }
+      @media (max-width:420px) {
+        .poker-felt-v7 { border-width:12px !important; }
+        .poker-felt-v7::before { inset:11px !important; }
+      }
+      @media (prefers-reduced-motion:no-preference) {
+        .poker-felt-v7 { transition:box-shadow .25s ease,filter .25s ease; }
+        .poker-felt-v7:active { filter:saturate(1.04); }
+      }
+
     </style>
   </head>
   <body>

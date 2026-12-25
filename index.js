@@ -238,6 +238,10 @@ setInterval(async () => {
   }
 }, 1000)
 
+function sendMutationError(res, error, fallback) {
+  const conflict = error?.code === 'STATE_REVISION_CONFLICT'
+  return sendJson(res, conflict ? 409 : 400, { error: conflict ? error.message : (error?.message || fallback) })
+}
 function sendJson(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)) }
 function readJsonBody(req) { return new Promise((res, rej) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 1_000_000) rej(new Error('Body too large')) }); req.on('end', () => { try { res(b ? JSON.parse(b) : {}) } catch { rej(new Error('Invalid JSON')) } }); req.on('error', rej) }) }
 
@@ -581,7 +585,7 @@ const server = http.createServer(async (req, res) => {
           logAudit(user.id, 'durak.action', { tournamentId: t.id, action: b.action })
           await commit('durak')
           return sendJson(res, 200, { ok: true, gameState: getDurakPublicState(t.gameState, user.id) })
-        } catch (error) { return sendJson(res, 400, { error: error.message || 'Действие не выполнено' }) }
+        } catch (error) { return sendMutationError(res, error, 'Действие не выполнено') }
       }
       const wsm = pathname.match(/^\/api\/tournaments\/([^/]+)\/wheel\/state$/)
       if (wsm && req.method === 'GET') {
@@ -610,7 +614,7 @@ const server = http.createServer(async (req, res) => {
           logAudit(user.id, 'wheel.spin', { tournamentId: t.id, points: spin.points, segmentIndex: spin.segmentIndex })
           await commit('wheel')
           return sendJson(res, 200, { ok: true, gameState: getWheelPublicState(t.gameState) })
-        } catch (error) { return sendJson(res, 400, { error: error.message || 'Не удалось прокрутить колесо' }) }
+        } catch (error) { return sendMutationError(res, error, 'Не удалось прокрутить колесо') }
       }
       const psm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
       if (psm && req.method === 'GET') {
@@ -638,7 +642,7 @@ const server = http.createServer(async (req, res) => {
         if (t.gameType !== 'poker') return sendJson(res, 400, { error: 'Не покер' })
         if (t.status !== 'live') return sendJson(res, 400, { error: 'Турнир не идёт' })
         const b = await readJsonBody(req); const act = String(b.action || ''); const amt = b.amount !== undefined ? Number(b.amount) : undefined
-        try { applyPokerAction(t, user.id, act, amt); await commit('poker'); return sendJson(res, 200, { ok: true }) } catch (e) { return sendJson(res, 400, { error: e.message }) }
+        try { applyPokerAction(t, user.id, act, amt); await commit('poker'); return sendJson(res, 200, { ok: true }) } catch (e) { return sendMutationError(res, e, 'Действие не выполнено') }
       }
       const pst = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/start$/)
       if (pst && req.method === 'POST') {

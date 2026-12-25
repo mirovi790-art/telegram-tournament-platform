@@ -1,4 +1,4 @@
-import { MAX_POKER_PLAYERS, initializePokerStacks, normalizePokerConfig, startPokerHand } from './poker-engine.js'
+import { MAX_POKER_TOURNAMENT_PLAYERS, startPokerTournament } from './poker-engine.js'
 import { createDurakGame } from './durak-engine.js'
 import { createWheelGame } from './wheel-engine.js'
 
@@ -17,13 +17,11 @@ export function startScheduledTournament(tournament, {
   if (tournament.gameType === 'poker') {
     const eligible = participants.filter((id) => userExists(id))
     if (eligible.length < 2) return false
-    if (eligible.length > MAX_POKER_PLAYERS) {
+    if (eligible.length > MAX_POKER_TOURNAMENT_PLAYERS) {
       tournament.status = 'open'
       return true
     }
-    normalizePokerConfig(tournament)
-    initializePokerStacks(tournament)
-    startPokerHand(tournament, userExists, now)
+    startPokerTournament(tournament, userExists, now)
     tournament.status = 'live'
     return true
   }

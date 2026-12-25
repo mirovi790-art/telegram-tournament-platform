@@ -5,9 +5,11 @@ import { createWheelGame } from './wheel-engine.js'
 export function startScheduledTournament(tournament, {
   now = Date.now(),
   userExists = () => true,
-  randomInt
+  randomInt,
+  enabledGames
 } = {}) {
   if (!tournament || tournament.archivedAt || tournament.status !== 'scheduled') return false
+  if (enabledGames?.[tournament.gameType] === false) return false
   const startsAt = Date.parse(tournament.startAt || '')
   if (!Number.isFinite(startsAt) || startsAt > now) return false
 

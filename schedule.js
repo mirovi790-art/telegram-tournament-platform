@@ -1,5 +1,6 @@
 import { MAX_POKER_PLAYERS, initializePokerStacks, normalizePokerConfig, startPokerHand } from './poker-engine.js'
 import { createDurakGame } from './durak-engine.js'
+import { createWheelGame } from './wheel-engine.js'
 
 export function startScheduledTournament(tournament, {
   now = Date.now(),
@@ -34,6 +35,15 @@ export function startScheduledTournament(tournament, {
     tournament.gameState = randomInt
       ? createDurakGame(participants, { randomInt })
       : createDurakGame(participants)
+    tournament.status = 'live'
+    return true
+  }
+
+  if (tournament.gameType === 'wheel') {
+    if (participants.length < 2) return false
+    tournament.gameState = randomInt
+      ? createWheelGame(participants, { randomInt })
+      : createWheelGame(participants)
     tournament.status = 'live'
     return true
   }

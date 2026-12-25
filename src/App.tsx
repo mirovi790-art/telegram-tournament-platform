@@ -5,13 +5,14 @@ type Role = 'owner' | 'admin' | 'tournament_admin' | 'participant' | 'banned' | 
 interface TgUser { id: number; firstName?: string; lastName?: string; username?: string; photoUrl?: string }
 interface MeResponse { authenticated: boolean; role: Role; isOwner: boolean; ownerId: number; user: TgUser | null }
 interface ParticipantInfo { id: number; firstName: string; username: string; photoUrl?: string }
-interface FinalStanding extends ParticipantInfo { stack?: number; points?: number; place?: number }
+interface FinalStanding extends ParticipantInfo { stack?: number; points?: number; place?: number; prize?: string | null }
 interface JoinRequestInfo extends ParticipantInfo { createdAt: string }
 interface Tournament {
   id: string; title: string; description: string; rules: string
   gameType: 'wheel' | 'poker' | 'durak'; status: 'draft' | 'scheduled' | 'open' | 'live' | 'finished' | 'cancelled'
   visibility?: 'public' | 'private'
   pokerConfig?: { startingStack: number; smallBlind: number; bigBlind: number; maxPlayers?: number }
+  prizes?: { place: number; reward: string }[]
   joinRequestsCount?: number; joinRequestsInfo?: JoinRequestInfo[]; waitlistCount?: number; waitlisted?: boolean; waitlistPosition?: number | null; waitlistInfo?: JoinRequestInfo[]; myRequestStatus?: string | null; finishRequested?: boolean
   startAt: string; endAt: string | null; createdBy: number; admins: number[]; participants: number[]; createdAt: string
   participantsCount?: number; maxPlayers?: number; participantsInfo?: ParticipantInfo[]; adminsInfo?: ParticipantInfo[]; creatorInfo?: ParticipantInfo
@@ -367,6 +368,10 @@ function App() {
   const [newTitle, setNewTitle] = useState('')
   const [newType, setNewType] = useState<'wheel' | 'poker' | 'durak'>('wheel')
   const [newDesc, setNewDesc] = useState('')
+  const [newRules, setNewRules] = useState('')
+  const [newPrize1, setNewPrize1] = useState('')
+  const [newPrize2, setNewPrize2] = useState('')
+  const [newPrize3, setNewPrize3] = useState('')
   const [newStartDate, setNewStartDate] = useState('')
   const [newStartTime, setNewStartTime] = useState('')
   const [newStartingStack, setNewStartingStack] = useState(1000)
@@ -552,7 +557,13 @@ function App() {
 
   const handleJoin = (id: string) => {
     const tournament = tournaments.find((item) => item.id === id)
-    askConfirm('Подтвердите участие', `Вы записываетесь в турнир «${tournament?.title || 'Без названия'}». Если мест не останется, вы будете добавлены в очередь ожидания по порядку подачи заявки.`, async () => {
+    const terms = [
+      tournament?.description ? `Описание: ${tournament.description}` : '',
+      tournament?.rules ? `Правила участия: ${tournament.rules}` : '',
+      tournament?.prizes?.length ? `Награды по местам: ${tournament.prizes.map((p) => `${p.place} место — ${p.reward}`).join('; ')}` : '',
+      'Подтверждая регистрацию, вы соглашаетесь соблюдать правила организатора. Если мест не останется, вы попадёте в очередь ожидания.'
+    ].filter(Boolean).join('\n\n')
+    askConfirm('Подтвердите участие', terms, async () => {
       try {
         setError(null)
         const result = await apiFetch<{ waitlisted?: boolean; position?: number }>(`/api/tournaments/${encodeURIComponent(id)}/join`, { method: 'POST' })
@@ -563,7 +574,12 @@ function App() {
   }
   const handleApply = (id: string) => {
     const tournament = tournaments.find((item) => item.id === id)
-    askConfirm('Подать заявку?', `Организатор турнира «${tournament?.title || 'Без названия'}» увидит вашу заявку и сможет принять или отклонить её.`, async () => {
+    const terms = [
+      tournament?.description ? `Описание: ${tournament.description}` : '',
+      tournament?.rules ? `Правила участия: ${tournament.rules}` : '',
+      `Организатор турнира «${tournament?.title || 'Без названия'}» увидит вашу заявку и сможет принять или отклонить её.`
+    ].filter(Boolean).join('\n\n')
+    askConfirm('Подать заявку?', terms, async () => {
       try {
         setError(null)
         await apiFetch(`/api/tournaments/${encodeURIComponent(id)}/apply`, { method: 'POST' })
@@ -596,8 +612,13 @@ function App() {
         return
       }
       setError(null)
-      const res = await apiFetch<{ tournament: Tournament }>('/api/tournaments', { method: 'POST', body: JSON.stringify({ title: newTitle.trim(), gameType: newType, description: newDesc.trim(), visibility: newVisibility, startAt: startIso, pokerConfig: newType === 'poker' ? { startingStack: newStartingStack, smallBlind: newSmallBlind, bigBlind: newBigBlind } : undefined }) })
-      setNewTitle(''); setNewDesc(''); setNewStartDate(''); setNewStartTime(''); setNewVisibility('public'); setNewStartingStack(1000); setNewSmallBlind(10); setNewBigBlind(20); setShowCreate(false); showTempNotice('Создан'); setTab('tournaments'); await loadData(true); if (res?.tournament?.id) setSelectedId(res.tournament.id)
+      const prizes = [
+        { place: 1, reward: newPrize1.trim() },
+        { place: 2, reward: newPrize2.trim() },
+        { place: 3, reward: newPrize3.trim() },
+      ].filter((item) => item.reward)
+      const res = await apiFetch<{ tournament: Tournament }>('/api/tournaments', { method: 'POST', body: JSON.stringify({ title: newTitle.trim(), gameType: newType, description: newDesc.trim(), rules: newRules.trim(), prizes, visibility: newVisibility, startAt: startIso, pokerConfig: newType === 'poker' ? { startingStack: newStartingStack, smallBlind: newSmallBlind, bigBlind: newBigBlind } : undefined }) })
+      setNewTitle(''); setNewDesc(''); setNewRules(''); setNewPrize1(''); setNewPrize2(''); setNewPrize3(''); setNewStartDate(''); setNewStartTime(''); setNewVisibility('public'); setNewStartingStack(1000); setNewSmallBlind(10); setNewBigBlind(20); setShowCreate(false); showTempNotice('Создан'); setTab('tournaments'); await loadData(true); if (res?.tournament?.id) setSelectedId(res.tournament.id)
     } catch (e: any) { setError(e.message) }
   }
   const handleAddAdmin = async (tid: string) => { const q = adminQuery.trim(); if (!q) return; try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(tid)}/admins`, { method: 'PATCH', body: JSON.stringify({ query: q, action: 'add' }) }); setAdminQuery(''); showTempNotice('Админ назначен'); await loadData(true) } catch (e: any) { setError(e.message) } }
@@ -693,7 +714,17 @@ function App() {
                 <label>Большой блайнд<input type="number" min="2" max="1000000" value={newBigBlind} onChange={(e) => setNewBigBlind(Number(e.target.value))} /></label>
                 <p className="hint">Формат: Texas Hold’em. В текущей версии один стол рассчитан максимум на 8 игроков.</p>
               </div>}
-              <label>Описание<textarea value={newDesc} onChange={(e) => setNewDesc(e.target.value)} rows={2} /></label>
+              <label>Описание<textarea value={newDesc} onChange={(e) => setNewDesc(e.target.value)} rows={2} maxLength={2000} /></label>
+              <label>Правила участия<textarea value={newRules} onChange={(e) => setNewRules(e.target.value)} rows={3} maxLength={5000} placeholder="Условия участия, дисциплина, порядок завершения..." /></label>
+              <div className="card" style={{ background: '#34234F', border: '1px solid #6B4E91', margin: '6px 0 14px' }}>
+                <h3 style={{ margin: '0 0 6px', color: '#fff' }}>Награды по местам</h3>
+                <p className="hint" style={{ color: '#D5C8E8' }}>Только не денежные награды: титул, медаль, достижение или очки. Пустые поля не участвуют.</p>
+                <div className="form-row-2">
+                  <label style={{ color: '#fff' }}>🥇 1 место<input value={newPrize1} onChange={(e) => setNewPrize1(e.target.value.slice(0, 100))} maxLength={100} placeholder="Например, Кубок чемпиона" /></label>
+                  <label style={{ color: '#fff' }}>🥈 2 место<input value={newPrize2} onChange={(e) => setNewPrize2(e.target.value.slice(0, 100))} maxLength={100} placeholder="Например, Серебряная медаль" /></label>
+                </div>
+                <label style={{ color: '#fff' }}>🥉 3 место<input value={newPrize3} onChange={(e) => setNewPrize3(e.target.value.slice(0, 100))} maxLength={100} placeholder="Например, Бронзовая медаль" /></label>
+              </div>
               <div className="form-row-2"><label>Дата<input value={newStartDate} onChange={(e) => setNewStartDate(formatDateInput(e.target.value))} placeholder="ДД.ММ.ГГГГ" inputMode="numeric" maxLength={10} /></label><label>Время<input value={newStartTime} onChange={(e) => setNewStartTime(formatTimeInput(e.target.value))} placeholder="ЧЧ:ММ" inputMode="numeric" maxLength={5} /></label></div>
               <label>Доступ<select value={newVisibility} onChange={(e) => setNewVisibility(e.target.value as 'public' | 'private')}><option value="public">👥 Открытый</option><option value="private">🔒 Закрытый — по заявке</option></select></label>
               <div className="row-gap"><button type="submit" className="primary-btn">Создать</button><button type="button" className="secondary-btn" onClick={() => setShowCreate(false)}>Отмена</button></div>
@@ -933,6 +964,8 @@ function App() {
             </div>
             <p className="hint">{formatDate(selectedTournament.startAt)}</p>
             {selectedTournament.description && <p className="desc">{selectedTournament.description}</p>}
+            {selectedTournament.rules && <div className="card"><strong>Правила участия</strong><p style={{ marginTop: 6, whiteSpace: 'pre-line' }}>{selectedTournament.rules}</p></div>}
+            {selectedTournament.prizes && selectedTournament.prizes.length > 0 && <div className="card"><strong>Награды по местам</strong>{selectedTournament.prizes.map((prize) => <div key={prize.place} className="row-between" style={{ marginTop: 8 }}><span>{prize.place === 1 ? '🥇' : prize.place === 2 ? '🥈' : prize.place === 3 ? '🥉' : `#${prize.place}`} {prize.place} место</span><strong>{prize.reward}</strong></div>)}</div>}
 
             {selectedTournament.gameType === 'poker' && (
               <button className="green-btn" style={{ marginTop: 10 }} onClick={() => openLobby(selectedTournament.id)}>🏛 Открыть лобби</button>
@@ -974,6 +1007,7 @@ function App() {
                 <Avatar photoUrl={p.photoUrl} name={p.firstName} size={28} winner={i === 0} />
                 <div style={{ flex: 1 }}><div style={{ color: '#fff', fontWeight: 700 }}>{p.firstName}</div>{i === 0 && <div style={{ color: '#FFD080', fontSize: 11 }}>🏆 Победитель</div>}</div>
                 {typeof p.points === 'number' ? <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.points} очков</span> : typeof p.stack === 'number' && <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.stack} 🪙</span>}
+                {p.prize && <span style={{ color: '#D9C6FF', fontSize: 12, fontWeight: 700, textAlign: 'right' }}>🎁 {p.prize}</span>}
               </div>
             ))}
           </div>
@@ -1103,7 +1137,7 @@ function App() {
         <div className="modal-backdrop" onClick={() => setConfirmModal(null)}>
           <div className="modal-sheet confirm-sheet" onClick={(e) => e.stopPropagation()}>
             <h2 style={{ marginBottom: 8 }}>{confirmModal.title}</h2>
-            <p className="hint" style={{ marginBottom: 16 }}>{confirmModal.message}</p>
+            <p className="hint" style={{ marginBottom: 16, whiteSpace: 'pre-line' }}>{confirmModal.message}</p>
             <div className="row-gap"><button className="primary-btn" onClick={async () => { await confirmModal.onConfirm(); setConfirmModal(null) }}>Подтвердить</button><button className="secondary-btn" onClick={() => setConfirmModal(null)}>Отмена</button></div>
           </div>
         </div>

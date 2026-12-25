@@ -43,11 +43,23 @@ test('starts a Durak tournament at schedule time and initializes private hands',
   assert.equal(tournament.gameState.players[0].hand.length, 6)
 })
 
-test('opens legacy poker tournament with more participants than a supported table', () => {
+test('starts a scheduled nine-player poker tournament across balanced tables', () => {
   const tournament = pokerTournament({ participants: Array.from({ length: 9 }, (_, i) => i + 1) })
   assert.equal(startScheduledTournament(tournament, { now: Date.parse('2026-12-25T10:00:00.000Z') }), true)
-  assert.equal(tournament.status, 'open')
-  assert.equal(tournament.gameState, undefined)
+  assert.equal(tournament.status, 'live')
+  assert.equal(tournament.gameState, null)
+  assert.equal(tournament.pokerTables.tables.length, 2)
+  assert.deepEqual(tournament.pokerTables.tables.map((table) => table.playerIds.length).sort(), [4, 5])
+  assert.ok(tournament.pokerTables.tables.every((table) => table.gameState.phase === 'preflop'))
+})
+
+test('scheduled one-hundred-player poker tournaments initialize thirteen tables', () => {
+  const tournament = pokerTournament({ participants: Array.from({ length: 100 }, (_, i) => i + 1) })
+  assert.equal(startScheduledTournament(tournament, { now: Date.parse('2026-12-25T10:00:00.000Z') }), true)
+  assert.equal(tournament.status, 'live')
+  assert.equal(tournament.pokerTables.tables.length, 13)
+  assert.equal(tournament.pokerTables.tables.reduce((sum, table) => sum + table.playerIds.length, 0), 100)
+  assert.ok(tournament.pokerTables.tables.every((table) => table.playerIds.length <= 8 && table.gameState.phase === 'preflop'))
 })
 
 test('starts a wheel tournament at the scheduled time with its registered players', () => {

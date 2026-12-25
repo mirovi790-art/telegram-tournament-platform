@@ -10,7 +10,7 @@ interface JoinRequestInfo extends ParticipantInfo { createdAt: string }
 interface Tournament {
   id: string; title: string; description: string; rules: string
   gameType: 'wheel' | 'poker' | 'durak'; status: 'draft' | 'scheduled' | 'open' | 'live' | 'finished' | 'cancelled'
-  visibility?: 'public' | 'private'
+  visibility?: 'public' | 'private'; gameEnabled?: boolean
   pokerConfig?: { startingStack: number; smallBlind: number; bigBlind: number; maxPlayers?: number }
   prizes?: { place: number; reward: string }[]
   joinRequestsCount?: number; joinRequestsInfo?: JoinRequestInfo[]; waitlistCount?: number; waitlisted?: boolean; waitlistPosition?: number | null; waitlistInfo?: JoinRequestInfo[]; myRequestStatus?: string | null; finishRequested?: boolean
@@ -20,6 +20,7 @@ interface Tournament {
 }
 interface Announcement { id: string; text: string; createdAt: string }
 interface OwnerUser { id: number; firstName: string; lastName: string; username: string; photoUrl?: string; banned: boolean; muted?: boolean; globalAdmin?: boolean; isOwner: boolean }
+interface PlatformSettings { enabledGames: { poker: boolean; durak: boolean; wheel: boolean } }
 interface OwnerStatistics {
   generatedAt: string
   usersCount: number
@@ -392,11 +393,12 @@ function App() {
   const [newSmallBlind, setNewSmallBlind] = useState(10)
   const [newBigBlind, setNewBigBlind] = useState(20)
   const [newVisibility, setNewVisibility] = useState<'public' | 'private'>('public')
-  const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit' | 'archive' | 'stats'>('main')
+  const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit' | 'archive' | 'stats' | 'games'>('main')
   const [annText, setAnnText] = useState('')
   const [ownerUsers, setOwnerUsers] = useState<OwnerUser[]>([])
   const [archivedTournaments, setArchivedTournaments] = useState<Tournament[]>([])
   const [ownerStatistics, setOwnerStatistics] = useState<OwnerStatistics | null>(null)
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings | null>(null)
   const [ownerQuery, setOwnerQuery] = useState('')
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([])
   const [adminQuery, setAdminQuery] = useState('')
@@ -652,6 +654,23 @@ function App() {
       setOwnerStatistics(data.statistics)
     } catch (e: any) { setError(e.message) }
   }
+  const loadOwnerGameSettings = async () => {
+    try {
+      const data = await apiFetch<{ settings: PlatformSettings }>('/api/owner/game-settings')
+      setPlatformSettings(data.settings)
+    } catch (e: any) { setError(e.message) }
+  }
+  const handleGameAvailability = async (gameType: 'poker' | 'durak' | 'wheel', enabled: boolean) => {
+    try {
+      setError(null)
+      const data = await apiFetch<{ settings: PlatformSettings }>('/api/owner/game-settings', {
+        method: 'PATCH', body: JSON.stringify({ gameType, enabled })
+      })
+      setPlatformSettings(data.settings)
+      showTempNotice(enabled ? 'Игровой режим включён' : 'Создание и регистрация в режиме отключены')
+      await loadData(true)
+    } catch (e: any) { setError(e.message) }
+  }
   const handleRestoreTournament = async (id: string) => {
     try {
       setError(null)
@@ -710,7 +729,7 @@ function App() {
   const handleExitTable = () => { const tid = gameId; setGameId(null); if (tid) { setLobbyId(tid); setLobbyTab('tournaments') } }
   const openLobby = (tid: string) => { setSelectedId(null); setLobbyId(tid); setLobbyTab('tournaments') }
 
-  useEffect(() => { if (tab === 'owner' && me?.isOwner) { if (ownerSection === 'users') loadOwnerUsers(ownerQuery); if (ownerSection === 'audit') loadAudit(); if (ownerSection === 'archive') loadOwnerArchive(); if (ownerSection === 'stats') loadOwnerStatistics() } }, [tab, ownerSection, me?.isOwner])
+  useEffect(() => { if (tab === 'owner' && me?.isOwner) { if (ownerSection === 'users') loadOwnerUsers(ownerQuery); if (ownerSection === 'audit') loadAudit(); if (ownerSection === 'archive') loadOwnerArchive(); if (ownerSection === 'stats') loadOwnerStatistics(); if (ownerSection === 'games') loadOwnerGameSettings() } }, [tab, ownerSection, me?.isOwner])
 
   if (loading) return <div className="app"><div className="card"><p>Загрузка...</p></div></div>
 
@@ -752,7 +771,7 @@ function App() {
             <form className="card form" onSubmit={handleCreate}>
               <h2>Новый турнир</h2>
               <label>Название<input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} /></label>
-              <label>Игра<select value={newType} onChange={(e) => setNewType(e.target.value as 'wheel' | 'poker' | 'durak')}><option value="wheel">Колесо фортуны</option><option value="poker">Покер Texas Hold’em</option><option value="durak">Дурак</option></select></label>
+              <label>Игра<select value={newType} onChange={(e) => setNewType(e.target.value as 'wheel' | 'poker' | 'durak')}><option value="wheel" disabled={!!platformSettings && !platformSettings.enabledGames.wheel}>Колесо фортуны</option><option value="poker" disabled={!!platformSettings && !platformSettings.enabledGames.poker}>Покер Texas Hold’em</option><option value="durak" disabled={!!platformSettings && !platformSettings.enabledGames.durak}>Дурак</option></select></label>
               {newType === 'poker' && <div className="card" style={{ background: '#34234F', border: '1px solid #6B4E91' }}>
                 <h3 style={{ margin: '0 0 10px' }}>Настройки покера</h3>
                 <div className="form-row-2">
@@ -863,6 +882,7 @@ function App() {
             <button className={ownerSection === 'audit' ? 'active' : ''} onClick={() => setOwnerSection('audit')}>Журнал</button>
             <button className={ownerSection === 'archive' ? 'active' : ''} onClick={() => setOwnerSection('archive')}>Архив</button>
             <button className={ownerSection === 'stats' ? 'active' : ''} onClick={() => setOwnerSection('stats')}>Статистика</button>
+            <button className={ownerSection === 'games' ? 'active' : ''} onClick={() => setOwnerSection('games')}>Игры</button>
           </div>
           {ownerSection === 'main' && <><div className="card highlight-card"><p>Владелец: <strong>@Dimo0nchik</strong></p><p className="hint">Турниров: {tournaments.length}</p></div><button className="orange-btn" onClick={() => { setTab('tournaments'); setShowCreate(true) }}>+ Создать</button></>}
           {ownerSection === 'announcements' && <><form className="card form" onSubmit={handleCreateAnn}><h2>Объявление</h2><label>Текст<textarea value={annText} onChange={(e) => setAnnText(e.target.value)} rows={2} /></label><button type="submit" className="primary-btn">Опубликовать</button></form>{announcements.map((a) => <div key={a.id} className="card"><div className="row-between"><p>{a.text}</p><button className="small-btn danger" onClick={() => handleDeleteAnn(a.id)}>×</button></div></div>)}</>}
@@ -891,6 +911,37 @@ function App() {
                 </div>
               </div>
             ))}
+          </>}
+          {ownerSection === 'games' && <>
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <p className="hint">Временно отключённые режимы нельзя создавать, в них нельзя записываться, а запланированный старт будет ждать включения.</p>
+              <button className="secondary-btn small" onClick={loadOwnerGameSettings}>Обновить</button>
+            </div>
+            {!platformSettings ? <div className="card"><p className="hint">Загружаем настройки…</p></div> : <>
+              {([
+                ['poker', '♠', 'Texas Hold’em', 'Турниры покера за одним столом'],
+                ['durak', '🃏', 'Дурак', 'Карточная игра на 2–6 участников'],
+                ['wheel', '🎡', 'Колесо фортуны', 'Очки за один серверный спин участника']
+              ] as const).map(([gameType, emoji, label, description]) => {
+                const enabled = platformSettings.enabledGames[gameType]
+                return <div key={gameType} className="card">
+                  <div className="row-between" style={{ alignItems: 'center', gap: 12 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <p><strong>{emoji} {label}</strong></p>
+                      <p className="hint">{description}</p>
+                      <p className="hint">{enabled ? 'Режим доступен' : 'Режим временно отключён'}</p>
+                    </div>
+                    <button className={enabled ? 'small-btn danger' : 'small-btn approve'} onClick={() => handleGameAvailability(gameType, !enabled)}>
+                      {enabled ? 'Отключить' : 'Включить'}
+                    </button>
+                  </div>
+                </div>
+              })}
+              <div className="card">
+                <strong>Что происходит при отключении?</strong>
+                <p className="hint" style={{ marginTop: 6 }}>Нельзя создать новый турнир или подать заявку в этот режим. Уже идущие партии продолжаются, существующие записи и результаты сохраняются. Запланированные турниры автоматически запустятся после повторного включения, когда наступит время и будет достаточно игроков.</p>
+              </div>
+            </>}
           </>}
           {ownerSection === 'stats' && <>
             <div className="row-between" style={{ marginBottom: 10 }}>

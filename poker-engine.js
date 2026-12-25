@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 
 export const MAX_POKER_PLAYERS = 8
+export const MAX_POKER_TOURNAMENT_PLAYERS = 100
 export const AUTO_NEXT_HAND_DELAY = 4000
 
 const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A']
@@ -16,7 +17,7 @@ export function normalizePokerConfig(tournament) {
     startingStack: Number.isSafeInteger(startingStack) && startingStack > 0 ? startingStack : 1000,
     smallBlind: Number.isSafeInteger(smallBlind) && smallBlind > 0 ? smallBlind : 10,
     bigBlind: Number.isSafeInteger(bigBlind) && bigBlind > 0 ? bigBlind : 20,
-    maxPlayers: MAX_POKER_PLAYERS,
+    maxPlayers: MAX_POKER_TOURNAMENT_PLAYERS,
   }
   if (tournament.pokerConfig.smallBlind >= tournament.pokerConfig.bigBlind) {
     tournament.pokerConfig.smallBlind = Math.max(1, Math.floor(tournament.pokerConfig.bigBlind / 2))
@@ -55,9 +56,17 @@ export function initializePokerStacks(tournament) {
 }
 
 export function updateStacksFromGame(tournament) {
+  initializePokerStacks(tournament)
+  if (Array.isArray(tournament.pokerTables?.tables)) {
+    for (const table of tournament.pokerTables.tables) {
+      for (const [id, player] of Object.entries(table.gameState?.players || {})) {
+        tournament.pokerStacks[id] = Math.max(0, Math.floor(Number(player.stack) || 0))
+      }
+    }
+    return
+  }
   const game = tournament.gameState
   if (!game?.players) return
-  initializePokerStacks(tournament)
   for (const [id, player] of Object.entries(game.players)) {
     tournament.pokerStacks[id] = Math.max(0, Math.floor(Number(player.stack) || 0))
   }
@@ -314,7 +323,7 @@ export function startPokerHand(tournament, userExists = () => true, now = Date.n
   initializePokerStacks(tournament)
   const registered = tournament.participants.filter((id) => userExists(id))
   if (registered.length < 2) throw new Error('Для старта покера нужны минимум 2 подтверждённых участника')
-  if (registered.length > config.maxPlayers) throw new Error(`Для одного стола доступно не более ${config.maxPlayers} игроков`)
+  if (registered.length > MAX_POKER_PLAYERS) throw new Error(`Для одного стола доступно не более ${MAX_POKER_PLAYERS} игроков`)
 
   const activeIds = registered.filter((id) => tournament.pokerStacks[id] > 0)
   if (activeIds.length < 2) throw new Error('Для новой раздачи нужны минимум 2 игрока с фишками')
@@ -385,6 +394,148 @@ export function startPokerHand(tournament, userExists = () => true, now = Date.n
   return tournament.gameState
 }
 
+
+function distributePokerPlayers(playerIds) {
+  if (!playerIds.length) return []
+  const tableCount = Math.ceil(playerIds.length / MAX_POKER_PLAYERS)
+  const groups = Array.from({ length: tableCount }, () => [])
+  playerIds.forEach((id, index) => groups[index % tableCount].push(id))
+  return groups
+}
+
+export function getPokerTableForPlayer(tournament, playerId) {
+  const tables = tournament?.pokerTables?.tables
+  if (!Array.isArray(tables) || !tables.length) {
+    return tournament?.gameState ? {
+      id: 'table-1', name: 'Стол №1', playerIds: tournament.participants || [],
+      gameState: tournament.gameState, index: 0, count: 1, finalTable: false
+    } : null
+  }
+  const tableId = tournament.pokerTables.playerTable?.[String(playerId)]
+  const index = tables.findIndex((table) => table.id === tableId)
+  const selected = index >= 0 ? index : 0
+  const table = tables[selected]
+  return { ...table, index: selected, count: tables.length, finalTable: !!tournament.pokerTables.finalTable }
+}
+
+export function startPokerTournament(tournament, userExists = () => true, now = Date.now()) {
+  normalizePokerConfig(tournament)
+  initializePokerStacks(tournament)
+  const participantIds = tournament.participants || []
+  for (const id of participantIds) if (!userExists(id)) tournament.pokerStacks[id] = 0
+  const registered = participantIds.filter((id) => userExists(id) && tournament.pokerStacks[id] > 0)
+  if (registered.length < 2) throw new Error('Для старта покера нужны минимум 2 подтверждённых участника')
+  if (registered.length > MAX_POKER_TOURNAMENT_PLAYERS) throw new Error(`В турнире может быть не более ${MAX_POKER_TOURNAMENT_PLAYERS} игроков`)
+
+  if (registered.length <= MAX_POKER_PLAYERS && !Array.isArray(tournament.pokerTables?.tables)) {
+    startPokerHand(tournament, userExists, now)
+    return { multiTable: false, tableCount: 1 }
+  }
+
+  const groups = distributePokerPlayers(registered.slice().sort((a, b) => a - b))
+  const previousTables = tournament.pokerTables?.tables || []
+  const previousInitialCount = Number(tournament.pokerTables?.initialTableCount) || 0
+  const tables = groups.map((playerIds, index) => {
+    const previous = previousTables[index]
+    const isFinalTable = groups.length === 1 && (previousTables.length > 1 || previousInitialCount > 1)
+    return {
+      id: previous?.id || `table-${index + 1}`,
+      name: isFinalTable ? 'Финальный стол' : `Стол №${index + 1}`,
+      playerIds,
+      gameState: previous?.gameState || null,
+    }
+  })
+  const playerTable = {}
+  for (const table of tables) for (const id of table.playerIds) playerTable[String(id)] = table.id
+
+  tournament.pokerTables = {
+    version: 1,
+    roundNumber: 1,
+    initialTableCount: Math.max(previousInitialCount, tables.length),
+    finalTable: tables.length === 1 && previousInitialCount > 1,
+    tables,
+    playerTable,
+  }
+  tournament.gameState = null
+
+  for (const table of tables) {
+    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined }
+    startPokerHand(subTournament, userExists, now)
+    table.gameState = subTournament.gameState
+  }
+  updateStacksFromGame(tournament)
+  return { multiTable: true, tableCount: tables.length }
+}
+
+function maybeAutoStartMultiTablePoker(tournament, userExists, actorId, now, getUserInfo) {
+  const multi = tournament.pokerTables
+  if (!Array.isArray(multi?.tables) || !multi.tables.length) return false
+  updateStacksFromGame(tournament)
+
+  // A tournament round advances only after every table has finished its current hand.
+  const games = multi.tables.map((table) => table.gameState)
+  if (games.some((game) => game && game.phase !== 'finished')) return false
+  if (games.some((game) => !game)) return false
+  let latestFinish = 0
+  for (const game of games) {
+    const finishedAt = Number(game.finishedAt)
+    if (!Number.isFinite(finishedAt) || finishedAt <= 0) {
+      game.finishedAt = now
+      return false
+    }
+    latestFinish = Math.max(latestFinish, finishedAt)
+  }
+  if (now - latestFinish < AUTO_NEXT_HAND_DELAY) return false
+
+  if (tournament.finishRequested) {
+    finalizePokerTournament(tournament, actorId, getUserInfo, now)
+    tournament.finishRequested = false
+    return true
+  }
+
+  const eligible = (tournament.participants || []).filter((id) => userExists(id) && tournament.pokerStacks[id] > 0)
+  if (eligible.length < 2) {
+    finalizePokerTournament(tournament, actorId, getUserInfo, now)
+    return true
+  }
+
+  // Keep the previous table order stable, then spread survivors evenly across the new table count.
+  const ordered = []
+  const seen = new Set()
+  for (const table of multi.tables) {
+    for (const id of table.playerIds || []) {
+      if (eligible.includes(id) && !seen.has(id)) { ordered.push(id); seen.add(id) }
+    }
+  }
+  for (const id of eligible) if (!seen.has(id)) ordered.push(id)
+  const groups = distributePokerPlayers(ordered)
+  const oldTables = multi.tables
+  const nextTables = groups.map((playerIds, index) => {
+    const previous = oldTables[index]
+    const isFinal = groups.length === 1 && (oldTables.length > 1 || multi.initialTableCount > 1)
+    return {
+      id: previous?.id || `table-${index + 1}`,
+      name: isFinal ? 'Финальный стол' : `Стол №${index + 1}`,
+      playerIds,
+      gameState: previous?.gameState || null,
+    }
+  })
+  const playerTable = {}
+  for (const table of nextTables) for (const id of table.playerIds) playerTable[String(id)] = table.id
+  multi.tables = nextTables
+  multi.playerTable = playerTable
+  multi.roundNumber = Math.max(1, Number(multi.roundNumber) || 1) + 1
+  multi.finalTable = nextTables.length === 1 && (oldTables.length > 1 || multi.finalTable || multi.initialTableCount > 1)
+
+  for (const table of nextTables) {
+    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined }
+    startPokerHand(subTournament, userExists, now)
+    table.gameState = subTournament.gameState
+  }
+  updateStacksFromGame(tournament)
+  return true
+}
+
 function advanceAfterAction(tournament, userId, now) {
   const game = tournament.gameState
   const active = activePlayers(tournament)
@@ -401,6 +552,16 @@ function advanceAfterAction(tournament, userId, now) {
 }
 
 export function applyPokerAction(tournament, userId, action, amount, now = Date.now()) {
+  if (Array.isArray(tournament.pokerTables?.tables)) {
+    const table = tournament.pokerTables.tables.find((item) => item.id === tournament.pokerTables.playerTable?.[String(userId)])
+    if (!table || !table.playerIds.includes(Number(userId))) throw new Error('Вы не назначены за игровой стол')
+    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined }
+    applyPokerAction(subTournament, userId, action, amount, now)
+    table.gameState = subTournament.gameState
+    tournament.pokerStacks = subTournament.pokerStacks
+    updateStacksFromGame(tournament)
+    return true
+  }
   const game = tournament.gameState
   if (tournament.status !== 'live') throw new Error('Турнир сейчас не активен')
   if (!game || game.phase === 'finished') throw new Error('Раздача завершена')
@@ -513,6 +674,7 @@ export function finalizePokerTournament(tournament, actorId, getUserInfo = (id) 
 
 export function maybeAutoStartPoker(tournament, userExists = () => true, actorId = null, now = Date.now(), getUserInfo) {
   if (tournament.gameType !== 'poker' || tournament.status !== 'live') return false
+  if (Array.isArray(tournament.pokerTables?.tables)) return maybeAutoStartMultiTablePoker(tournament, userExists, actorId, now, getUserInfo)
   normalizePokerConfig(tournament)
 
   const game = tournament.gameState
@@ -520,8 +682,8 @@ export function maybeAutoStartPoker(tournament, userExists = () => true, actorId
     // Critical fix: seed initial stacks BEFORE counting players with chips.
     initializePokerStacks(tournament)
     const eligible = tournament.participants.filter((id) => userExists(id) && tournament.pokerStacks[id] > 0)
-    if (eligible.length < 2 || eligible.length > MAX_POKER_PLAYERS) return false
-    startPokerHand(tournament, userExists, now)
+    if (eligible.length < 2 || eligible.length > MAX_POKER_TOURNAMENT_PLAYERS) return false
+    startPokerTournament(tournament, userExists, now)
     return true
   }
 
@@ -544,12 +706,22 @@ export function maybeAutoStartPoker(tournament, userExists = () => true, actorId
     finalizePokerTournament(tournament, actorId, getUserInfo, now)
     return true
   }
-  if (eligible.length > MAX_POKER_PLAYERS) return false
-  startPokerHand(tournament, userExists, now)
+  if (eligible.length > MAX_POKER_TOURNAMENT_PLAYERS) return false
+  startPokerTournament(tournament, userExists, now)
   return true
 }
 
 export function forceFoldPlayer(tournament, userId, now = Date.now(), eliminate = true) {
+  if (Array.isArray(tournament.pokerTables?.tables)) {
+    const table = tournament.pokerTables.tables.find((item) => item.id === tournament.pokerTables.playerTable?.[String(userId)])
+    if (!table) { if (eliminate) tournament.pokerStacks = { ...(tournament.pokerStacks || {}), [userId]: 0 }; return false }
+    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined }
+    const changed = forceFoldPlayer(subTournament, userId, now, eliminate)
+    table.gameState = subTournament.gameState
+    tournament.pokerStacks = subTournament.pokerStacks
+    updateStacksFromGame(tournament)
+    return changed
+  }
   const game = tournament.gameState
   const player = game?.players?.[userId]
   if (!player || player.folded || game.phase === 'finished') return false

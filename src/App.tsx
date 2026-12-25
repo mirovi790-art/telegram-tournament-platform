@@ -858,7 +858,7 @@ function App() {
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <p><strong>{tournament.title}</strong></p>
                     <p className="hint">{GAME_LABELS[tournament.gameType]} · {STATUS_LABELS[tournament.status]}</p>
-                    <p className="hint">В архиве: {formatDate(tournament.archivedAt)}</p>
+                    <p className="hint">В архиве: {formatDate(tournament.archivedAt || null)}</p>
                     <p className="hint">Участников: {tournament.participantsCount ?? 0}</p>
                     {tournament.finalStandings && tournament.finalStandings.length > 0 && <p className="hint">Сохранено результатов: {tournament.finalStandings.length}</p>}
                   </div>

@@ -19,8 +19,8 @@ export function removeFromWaitlist(tournament, userId) {
   return before !== tournament.waitlist.length
 }
 
-export function promoteFromWaitlist(tournament, { pokerMax = 8, eligible = () => true } = {}) {
-  if (!tournament || !['open', 'scheduled'].includes(tournament.status) || tournament.visibility === 'private') return null
+export function promoteFromWaitlist(tournament, { pokerMax = 8, eligible = () => true, canPromote = () => true } = {}) {
+  if (!tournament || !['open', 'scheduled'].includes(tournament.status) || tournament.visibility === 'private' || !canPromote(tournament)) return null
   tournament.waitlist = Array.isArray(tournament.waitlist) ? tournament.waitlist : []
   tournament.participants = Array.isArray(tournament.participants) ? tournament.participants : []
   const capacity = tournamentCapacity(tournament, pokerMax)

@@ -668,7 +668,7 @@ function App() {
     askConfirm('Создать резервную копию?', 'Будут сохранены пользователи, турниры, настройки, участники и результаты игр. Старые копии автоматически ограничиваются последними 20 файлами.', async () => {
       try {
         setError(null)
-        const data = await apiFetch<{ backup: BackupEntry }>('/api/owner/backups', { method: 'POST' })
+        await apiFetch<{ backup: BackupEntry }>('/api/owner/backups', { method: 'POST' })
         showTempNotice('Резервная копия создана')
         await loadOwnerBackups()
       } catch (e: any) { setError(e.message) }

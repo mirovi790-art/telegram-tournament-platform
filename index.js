@@ -748,10 +748,12 @@ const server = http.createServer(async (req, res) => {
         if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
         const rawLimit = Number(urlObj.searchParams.get('limit') || 50)
         const limit = Number.isSafeInteger(rawLimit) ? Math.max(1, Math.min(100, rawLimit)) : 50
+        const rawOffset = Number(urlObj.searchParams.get('offset') || 0)
+        const offset = Number.isSafeInteger(rawOffset) ? Math.max(0, rawOffset) : 0
         const tableId = String(urlObj.searchParams.get('tableId') || '').trim()
         const allHands = Array.isArray(t.pokerHistory) ? t.pokerHistory : []
         const filtered = tableId ? allHands.filter((hand) => hand.tableId === tableId) : allHands
-        const hands = filtered.slice(0, limit).map((hand) => ({
+        const hands = filtered.slice(offset, offset + limit).map((hand) => ({
           ...hand,
           players: (hand.players || []).map((player) => ({ ...userInfo(Number(player.id)), ...player })),
           actions: (hand.actions || []).map((action) => ({
@@ -759,7 +761,7 @@ const server = http.createServer(async (req, res) => {
             player: userInfo(Number(action.playerId)),
           })),
         }))
-        return sendJson(res, 200, { hands, total: filtered.length, hasMore: filtered.length > hands.length })
+        return sendJson(res, 200, { hands, total: filtered.length, offset, nextOffset: offset + hands.length, hasMore: offset + hands.length < filtered.length })
       }
 
       const psm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)

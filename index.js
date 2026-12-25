@@ -229,7 +229,7 @@ setInterval(async () => {
       }
     }
   }
-    if (changed) await await commit('tournaments')
+    if (changed) await commit('tournaments')
   } catch (error) {
     console.error('Ошибка фоновой обработки турниров:', error)
   } finally {

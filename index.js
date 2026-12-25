@@ -766,7 +766,7 @@ const server = http.createServer(async (req, res) => {
           return sendMutationError(res, error, 'Не удалось создать резервную копию')
         }
       }
-      const backupRestoreMatch = pathname.match(/^\\/api\\/owner\\/backups\\/([^/]+)\\/restore$/)
+      const backupRestoreMatch = pathname.match(/^\/api\/owner\/backups\/([^/]+)\/restore$/)
       if (backupRestoreMatch && req.method === 'POST') {
         if (user.id !== OWNER_ID) return sendJson(res, 403, { error: 'Только владелец' })
         const id = decodeURIComponent(backupRestoreMatch[1])

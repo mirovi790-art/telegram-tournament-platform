@@ -20,6 +20,20 @@ interface Tournament {
 }
 interface Announcement { id: string; text: string; createdAt: string }
 interface OwnerUser { id: number; firstName: string; lastName: string; username: string; photoUrl?: string; banned: boolean; muted?: boolean; globalAdmin?: boolean; isOwner: boolean }
+interface OwnerStatistics {
+  generatedAt: string
+  usersCount: number
+  bannedUsersCount: number
+  globalAdminsCount: number
+  announcementsCount: number
+  tournaments: {
+    total: number; active: number; archived: number
+    byStatus: Record<'draft' | 'scheduled' | 'open' | 'live' | 'finished' | 'cancelled', number>
+  }
+  byGame: { poker: number; durak: number; wheel: number }
+  registrations: number
+  uniqueParticipants: number
+}
 interface AuditEntry { id: string; actorId: number; action: string; details: Record<string, any>; createdAt: string }
 interface LobbyLeaderboardEntry extends ParticipantInfo { stack: number; status: 'active' | 'folded' | 'eliminated' }
 interface LobbyTable { id: string; name: string; status: string; playersCount: number; maxSeats: number; smallBlind: number; bigBlind: number }
@@ -378,10 +392,11 @@ function App() {
   const [newSmallBlind, setNewSmallBlind] = useState(10)
   const [newBigBlind, setNewBigBlind] = useState(20)
   const [newVisibility, setNewVisibility] = useState<'public' | 'private'>('public')
-  const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit' | 'archive'>('main')
+  const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit' | 'archive' | 'stats'>('main')
   const [annText, setAnnText] = useState('')
   const [ownerUsers, setOwnerUsers] = useState<OwnerUser[]>([])
   const [archivedTournaments, setArchivedTournaments] = useState<Tournament[]>([])
+  const [ownerStatistics, setOwnerStatistics] = useState<OwnerStatistics | null>(null)
   const [ownerQuery, setOwnerQuery] = useState('')
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([])
   const [adminQuery, setAdminQuery] = useState('')
@@ -631,6 +646,12 @@ function App() {
       setArchivedTournaments(data.tournaments)
     } catch (e: any) { setError(e.message) }
   }
+  const loadOwnerStatistics = async () => {
+    try {
+      const data = await apiFetch<{ statistics: OwnerStatistics }>('/api/owner/stats')
+      setOwnerStatistics(data.statistics)
+    } catch (e: any) { setError(e.message) }
+  }
   const handleRestoreTournament = async (id: string) => {
     try {
       setError(null)
@@ -689,7 +710,7 @@ function App() {
   const handleExitTable = () => { const tid = gameId; setGameId(null); if (tid) { setLobbyId(tid); setLobbyTab('tournaments') } }
   const openLobby = (tid: string) => { setSelectedId(null); setLobbyId(tid); setLobbyTab('tournaments') }
 
-  useEffect(() => { if (tab === 'owner' && me?.isOwner) { if (ownerSection === 'users') loadOwnerUsers(ownerQuery); if (ownerSection === 'audit') loadAudit(); if (ownerSection === 'archive') loadOwnerArchive() } }, [tab, ownerSection, me?.isOwner])
+  useEffect(() => { if (tab === 'owner' && me?.isOwner) { if (ownerSection === 'users') loadOwnerUsers(ownerQuery); if (ownerSection === 'audit') loadAudit(); if (ownerSection === 'archive') loadOwnerArchive(); if (ownerSection === 'stats') loadOwnerStatistics() } }, [tab, ownerSection, me?.isOwner])
 
   if (loading) return <div className="app"><div className="card"><p>Загрузка...</p></div></div>
 
@@ -841,6 +862,7 @@ function App() {
             <button className={ownerSection === 'users' ? 'active' : ''} onClick={() => setOwnerSection('users')}>Люди</button>
             <button className={ownerSection === 'audit' ? 'active' : ''} onClick={() => setOwnerSection('audit')}>Журнал</button>
             <button className={ownerSection === 'archive' ? 'active' : ''} onClick={() => setOwnerSection('archive')}>Архив</button>
+            <button className={ownerSection === 'stats' ? 'active' : ''} onClick={() => setOwnerSection('stats')}>Статистика</button>
           </div>
           {ownerSection === 'main' && <><div className="card highlight-card"><p>Владелец: <strong>@Dimo0nchik</strong></p><p className="hint">Турниров: {tournaments.length}</p></div><button className="orange-btn" onClick={() => { setTab('tournaments'); setShowCreate(true) }}>+ Создать</button></>}
           {ownerSection === 'announcements' && <><form className="card form" onSubmit={handleCreateAnn}><h2>Объявление</h2><label>Текст<textarea value={annText} onChange={(e) => setAnnText(e.target.value)} rows={2} /></label><button type="submit" className="primary-btn">Опубликовать</button></form>{announcements.map((a) => <div key={a.id} className="card"><div className="row-between"><p>{a.text}</p><button className="small-btn danger" onClick={() => handleDeleteAnn(a.id)}>×</button></div></div>)}</>}
@@ -869,6 +891,56 @@ function App() {
                 </div>
               </div>
             ))}
+          </>}
+          {ownerSection === 'stats' && <>
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <p className="hint">Сводка по пользователям и турнирам.</p>
+              <button className="secondary-btn small" onClick={loadOwnerStatistics}>Обновить</button>
+            </div>
+            {!ownerStatistics ? <div className="card"><p className="hint">Загружаем статистику…</p></div> : <>
+              <div className="card highlight-card">
+                <p className="hint">Пользователи</p>
+                <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', marginTop: 8 }}>
+                  <div><strong style={{ fontSize: 26 }}>{ownerStatistics.usersCount}</strong><p className="hint">Всего пользователей</p></div>
+                  <div><strong style={{ fontSize: 26 }}>{ownerStatistics.uniqueParticipants}</strong><p className="hint">Уникальных участников</p></div>
+                  <div><strong style={{ fontSize: 26 }}>{ownerStatistics.globalAdminsCount}</strong><p className="hint">Глобальных админов</p></div>
+                  <div><strong style={{ fontSize: 26 }}>{ownerStatistics.bannedUsersCount}</strong><p className="hint">Заблокировано</p></div>
+                </div>
+              </div>
+              <div className="card">
+                <strong>Турниры</strong>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 12, marginTop: 12 }}>
+                  <div><strong style={{ fontSize: 24 }}>{ownerStatistics.tournaments.total}</strong><p className="hint">Всего записей</p></div>
+                  <div><strong style={{ fontSize: 24 }}>{ownerStatistics.tournaments.active}</strong><p className="hint">Вне архива</p></div>
+                  <div><strong style={{ fontSize: 24 }}>{ownerStatistics.tournaments.archived}</strong><p className="hint">В архиве</p></div>
+                  <div><strong style={{ fontSize: 24 }}>{ownerStatistics.registrations}</strong><p className="hint">Регистраций</p></div>
+                </div>
+              </div>
+              <div className="card">
+                <strong>По играм</strong>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8, marginTop: 12 }}>
+                  <div><strong style={{ fontSize: 22 }}>{ownerStatistics.byGame.poker}</strong><p className="hint">Покер</p></div>
+                  <div><strong style={{ fontSize: 22 }}>{ownerStatistics.byGame.durak}</strong><p className="hint">Дурак</p></div>
+                  <div><strong style={{ fontSize: 22 }}>{ownerStatistics.byGame.wheel}</strong><p className="hint">Колесо</p></div>
+                </div>
+              </div>
+              <div className="card">
+                <strong>По статусам</strong>
+                {([
+                  ['live', 'Идут'],
+                  ['open', 'Регистрация'],
+                  ['scheduled', 'Запланированы'],
+                  ['finished', 'Завершены'],
+                  ['cancelled', 'Отменены'],
+                  ['draft', 'Черновики']
+                ] as const).map(([key, label]) => (
+                  <div key={key} className="row-between" style={{ marginTop: 8 }}>
+                    <span>{label}</span><strong>{ownerStatistics.tournaments.byStatus[key]}</strong>
+                  </div>
+                ))}
+              </div>
+              <p className="hint" style={{ textAlign: 'right' }}>Обновлено: {formatDate(ownerStatistics.generatedAt)}</p>
+            </>}
           </>}
         </>
       )}

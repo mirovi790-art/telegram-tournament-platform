@@ -62,7 +62,7 @@ interface ConfirmState { open: boolean; title: string; message: string; onConfir
 const APP_VERSION = 'v14'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо фортуны', poker: 'Texas Hold’em', durak: 'Дурак' }
-const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.archive': 'Турнир перемещён в архив', 'tournament.restore': 'Турнир восстановлен', 'tournament.delete_permanent': 'Турнир удалён навсегда', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически', 'tournament.waitlist.join': 'Вход в очередь ожидания', 'tournament.waitlist.already': 'Повторный запрос очереди', 'tournament.waitlist.leave': 'Выход из очереди', 'tournament.waitlist.promote': 'Игрок приглашён из очереди' }
+const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.archive': 'Турнир перемещён в архив', 'tournament.restore': 'Турнир восстановлен', 'tournament.delete_permanent': 'Турнир удалён навсегда', 'game.availability': 'Изменена доступность игрового режима', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически', 'tournament.waitlist.join': 'Вход в очередь ожидания', 'tournament.waitlist.already': 'Повторный запрос очереди', 'tournament.waitlist.leave': 'Выход из очереди', 'tournament.waitlist.promote': 'Игрок приглашён из очереди' }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const initData = WebApp.initData || ''
@@ -809,7 +809,7 @@ function App() {
                 <div className="tournament-card-top">
                   <div className={`tournament-game-icon ${t.gameType}`} aria-hidden="true">{t.gameType === 'poker' ? '♠' : '◎'}</div>
                   <div className="tournament-card-heading">
-                    <span className="tournament-kind">{GAME_LABELS[t.gameType]} · {isPriv ? 'Закрытый турнир' : 'Открытый турнир'}</span>
+                    <span className="tournament-kind">{GAME_LABELS[t.gameType]} · {isPriv ? 'Закрытый турнир' : 'Открытый турнир'}{t.gameEnabled === false ? ' · Временно отключён' : ''}</span>
                     <strong className="tournament-title">{t.title}</strong>
                   </div>
                   <span className={statusClass}>{STATUS_LABELS[t.status]}</span>
@@ -833,11 +833,13 @@ function App() {
                   {me?.authenticated && me.role !== 'banned' && canJoin && !t.waitlisted && (
                     t.joined
                       ? <button className="warning-btn action-wide" onClick={() => handleLeave(t.id)}>Вы участник · Выйти</button>
-                      : direct
-                        ? <button className="green-btn action-wide" onClick={() => handleJoin(t.id)}>Участвовать</button>
-                        : t.myRequestStatus === 'pending'
-                          ? <div className="pending-pill action-wide">Заявка отправлена</div>
-                          : <button className="orange-btn action-wide" onClick={() => handleApply(t.id)}>Подать заявку</button>
+                      : t.gameEnabled === false
+                        ? <div className="pending-pill action-wide">Игровой режим временно отключён</div>
+                        : direct
+                          ? <button className="green-btn action-wide" onClick={() => handleJoin(t.id)}>Участвовать</button>
+                          : t.myRequestStatus === 'pending'
+                            ? <div className="pending-pill action-wide">Заявка отправлена</div>
+                            : <button className="orange-btn action-wide" onClick={() => handleApply(t.id)}>Подать заявку</button>
                   )}
                   {t.status === 'live' && t.gameType === 'poker' && (t.joined || t.canManage) && <button className="green-btn action-wide" onClick={() => { setLobbyId(null); setGameId(t.id) }}>Сесть за стол</button>}
                 </div>

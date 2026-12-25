@@ -31,6 +31,7 @@ jobs:
           node --check tournament-config.js
           node --check tournament-archive.js
           node --check owner-stats.js
+          node --check platform-settings.js
       - name: Test game engines and access rules
         run: npm test
       - name: Check frontend TypeScript

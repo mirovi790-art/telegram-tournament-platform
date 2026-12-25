@@ -11,6 +11,7 @@ interface Tournament {
   id: string; title: string; description: string; rules: string
   gameType: 'wheel' | 'poker' | 'durak'; status: 'draft' | 'scheduled' | 'open' | 'live' | 'finished' | 'cancelled'
   visibility?: 'public' | 'private'
+  pokerConfig?: { startingStack: number; smallBlind: number; bigBlind: number; maxPlayers?: number }
   joinRequestsCount?: number; joinRequestsInfo?: JoinRequestInfo[]; myRequestStatus?: string | null; finishRequested?: boolean
   startAt: string; endAt: string | null; createdBy: number; admins: number[]; participants: number[]; createdAt: string
   participantsCount?: number; maxPlayers?: number; participantsInfo?: ParticipantInfo[]; adminsInfo?: ParticipantInfo[]; creatorInfo?: ParticipantInfo
@@ -358,6 +359,9 @@ function App() {
   const [newDesc, setNewDesc] = useState('')
   const [newStartDate, setNewStartDate] = useState('')
   const [newStartTime, setNewStartTime] = useState('')
+  const [newStartingStack, setNewStartingStack] = useState(1000)
+  const [newSmallBlind, setNewSmallBlind] = useState(10)
+  const [newBigBlind, setNewBigBlind] = useState(20)
   const [newVisibility, setNewVisibility] = useState<'public' | 'private'>('public')
   const [ownerSection, setOwnerSection] = useState<'main' | 'announcements' | 'users' | 'audit'>('main')
   const [annText, setAnnText] = useState('')
@@ -526,9 +530,13 @@ function App() {
       startIso = dt.toISOString()
     }
     try {
+      if (newType === 'poker' && (!Number.isSafeInteger(newStartingStack) || newStartingStack < 1 || newStartingStack > 1000000 || !Number.isSafeInteger(newSmallBlind) || newSmallBlind < 1 || !Number.isSafeInteger(newBigBlind) || newBigBlind < 2 || newSmallBlind >= newBigBlind)) {
+        setError('Проверьте стек и блайнды: малый блайнд должен быть меньше большого')
+        return
+      }
       setError(null)
-      const res = await apiFetch<{ tournament: Tournament }>('/api/tournaments', { method: 'POST', body: JSON.stringify({ title: newTitle.trim(), gameType: newType, description: newDesc.trim(), visibility: newVisibility, startAt: startIso }) })
-      setNewTitle(''); setNewDesc(''); setNewStartDate(''); setNewStartTime(''); setNewVisibility('public'); setShowCreate(false); showTempNotice('Создан'); setTab('tournaments'); await loadData(true); if (res?.tournament?.id) setSelectedId(res.tournament.id)
+      const res = await apiFetch<{ tournament: Tournament }>('/api/tournaments', { method: 'POST', body: JSON.stringify({ title: newTitle.trim(), gameType: newType, description: newDesc.trim(), visibility: newVisibility, startAt: startIso, pokerConfig: newType === 'poker' ? { startingStack: newStartingStack, smallBlind: newSmallBlind, bigBlind: newBigBlind } : undefined }) })
+      setNewTitle(''); setNewDesc(''); setNewStartDate(''); setNewStartTime(''); setNewVisibility('public'); setNewStartingStack(1000); setNewSmallBlind(10); setNewBigBlind(20); setShowCreate(false); showTempNotice('Создан'); setTab('tournaments'); await loadData(true); if (res?.tournament?.id) setSelectedId(res.tournament.id)
     } catch (e: any) { setError(e.message) }
   }
   const handleAddAdmin = async (tid: string) => { const q = adminQuery.trim(); if (!q) return; try { setError(null); await apiFetch(`/api/tournaments/${encodeURIComponent(tid)}/admins`, { method: 'PATCH', body: JSON.stringify({ query: q, action: 'add' }) }); setAdminQuery(''); showTempNotice('Админ назначен'); await loadData(true) } catch (e: any) { setError(e.message) } }
@@ -606,6 +614,15 @@ function App() {
               <h2>Новый турнир</h2>
               <label>Название<input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} /></label>
               <label>Игра<select value={newType} onChange={(e) => setNewType(e.target.value as 'wheel' | 'poker' | 'durak')}><option value="wheel">Колесо фортуны</option><option value="poker">Покер Texas Hold’em</option><option value="durak">Дурак</option></select></label>
+              {newType === 'poker' && <div className="card" style={{ background: '#34234F', border: '1px solid #6B4E91' }}>
+                <h3 style={{ margin: '0 0 10px' }}>Настройки покера</h3>
+                <div className="form-row-2">
+                  <label>Стартовый стек<input type="number" min="1" max="1000000" value={newStartingStack} onChange={(e) => setNewStartingStack(Number(e.target.value))} /></label>
+                  <label>Малый блайнд<input type="number" min="1" max="999999" value={newSmallBlind} onChange={(e) => setNewSmallBlind(Number(e.target.value))} /></label>
+                </div>
+                <label>Большой блайнд<input type="number" min="2" max="1000000" value={newBigBlind} onChange={(e) => setNewBigBlind(Number(e.target.value))} /></label>
+                <p className="hint">Формат: Texas Hold’em. В текущей версии один стол рассчитан максимум на 8 игроков.</p>
+              </div>}
               <label>Описание<textarea value={newDesc} onChange={(e) => setNewDesc(e.target.value)} rows={2} /></label>
               <div className="form-row-2"><label>Дата<input value={newStartDate} onChange={(e) => setNewStartDate(formatDateInput(e.target.value))} placeholder="ДД.ММ.ГГГГ" inputMode="numeric" maxLength={10} /></label><label>Время<input value={newStartTime} onChange={(e) => setNewStartTime(formatTimeInput(e.target.value))} placeholder="ЧЧ:ММ" inputMode="numeric" maxLength={5} /></label></div>
               <label>Доступ<select value={newVisibility} onChange={(e) => setNewVisibility(e.target.value as 'public' | 'private')}><option value="public">👥 Открытый</option><option value="private">🔒 Закрытый — по заявке</option></select></label>

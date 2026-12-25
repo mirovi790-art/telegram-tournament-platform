@@ -9,6 +9,7 @@ import { canViewTournament } from './security.js'
 import { canCreateTournament, getUserRole } from './roles.js'
 import { startScheduledTournament } from './schedule.js'
 import { createDurakGame, getDurakPublicState, playDurakCard, passDurakTurn, takeDurakCards } from './durak-engine.js'
+import { createWheelGame, getWheelPublicState, getWheelStandings, spinWheel } from './wheel-engine.js'
 import { MAX_POKER_PLAYERS, applyPokerAction, finalizePokerTournament, forceFoldPlayer, initializePokerStacks, maybeAutoStartPoker, normalizePokerConfig, recoverPrematurelyFinishedTournament, startPokerHand, updateStacksFromGame } from './poker-engine.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -257,6 +258,10 @@ const server = http.createServer(async (req, res) => {
             if (t.participants.length < 2 || t.participants.length > 6) return sendJson(res, 400, { error: 'Для запуска «Дурака» нужно от 2 до 6 участников' })
             try { t.gameState = createDurakGame(t.participants) } catch (error) { return sendJson(res, 400, { error: error.message || 'Не удалось начать игру' }) }
           }
+          if (t.gameType === 'wheel') {
+            if (t.participants.length < 2 || t.participants.length > 50) return sendJson(res, 400, { error: 'Для запуска колеса нужно от 2 до 50 участников' })
+            try { t.gameState = createWheelGame(t.participants) } catch (error) { return sendJson(res, 400, { error: error.message || 'Не удалось запустить колесо' }) }
+          }
           if (t.gameType === 'poker') {
             normalizePokerConfig(t)
             if (t.participants.length < 2) return sendJson(res, 400, { error: 'Для запуска покера нужно минимум 2 участника' })
@@ -268,7 +273,7 @@ const server = http.createServer(async (req, res) => {
           }
           t.status = 'live'
         } else if (b.status === 'finished') {
-          if (t.gameType === 'durak' && t.status === 'live' && t.gameState?.phase !== 'finished') return sendJson(res, 400, { error: 'Игра ещё не завершена. Используйте отмену турнира для досрочной остановки.' })
+          if ((t.gameType === 'durak' || t.gameType === 'wheel') && t.status === 'live' && t.gameState?.phase !== 'finished') return sendJson(res, 400, { error: 'Игра ещё не завершена. Используйте отмену турнира для досрочной остановки.' })
           if (t.gameType === 'poker') {
             if (!t.gameState || !Number(t.gameState.handNumber)) return sendJson(res, 400, { error: 'Турнир ещё не начался. Для остановки используйте отмену.' })
             if (t.gameState.phase !== 'finished') {
@@ -427,6 +432,35 @@ const server = http.createServer(async (req, res) => {
           commit('durak')
           return sendJson(res, 200, { ok: true, gameState: getDurakPublicState(t.gameState, user.id) })
         } catch (error) { return sendJson(res, 400, { error: error.message || 'Действие не выполнено' }) }
+      }
+      const wsm = pathname.match(/^\/api\/tournaments\/([^/]+)\/wheel\/state$/)
+      if (wsm && req.method === 'GET') {
+        const id = decodeURIComponent(wsm[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (t.gameType !== 'wheel') return sendJson(res, 400, { error: 'Это не турнир колеса фортуны' })
+        return sendJson(res, 200, { gameState: t.gameState ? getWheelPublicState(t.gameState) : null })
+      }
+      const wsm2 = pathname.match(/^\/api\/tournaments\/([^/]+)\/wheel\/spin$/)
+      if (wsm2 && req.method === 'POST') {
+        const id = decodeURIComponent(wsm2[1]); const t = db.tournaments.find((x) => x.id === id); if (!t) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!canViewTournament(t, user.id, OWNER_ID)) return sendJson(res, 404, { error: 'Турнир не найден' })
+        if (!t.participants.includes(user.id)) return sendJson(res, 403, { error: 'Вы не участник этого турнира' })
+        if (t.gameType !== 'wheel') return sendJson(res, 400, { error: 'Это не турнир колеса фортуны' })
+        if (t.status !== 'live' || !t.gameState) return sendJson(res, 400, { error: 'Колесо не запущено' })
+        try {
+          const spin = spinWheel(t.gameState, user.id)
+          if (t.gameState.phase === 'finished') {
+            t.status = 'finished'
+            t.endAt = new Date().toISOString()
+            t.finalStandings = getWheelStandings(t.gameState).map((standing) => ({
+              ...userInfo(standing.id), stack: standing.points, points: standing.points, place: standing.place
+            }))
+            logAudit(user.id, 'wheel.finish', { tournamentId: t.id, winnerIds: t.finalStandings.filter((standing) => standing.place === 1).map((standing) => standing.id) })
+          }
+          logAudit(user.id, 'wheel.spin', { tournamentId: t.id, points: spin.points, segmentIndex: spin.segmentIndex })
+          commit('wheel')
+          return sendJson(res, 200, { ok: true, gameState: getWheelPublicState(t.gameState) })
+        } catch (error) { return sendJson(res, 400, { error: error.message || 'Не удалось прокрутить колесо' }) }
       }
       const psm = pathname.match(/^\/api\/tournaments\/([^/]+)\/poker\/state$/)
       if (psm && req.method === 'GET') {

@@ -35,7 +35,7 @@ loadLocalEnv()
 
 const OWNER_ID = 7883953756
 const OWNER_USERNAME = 'Dimo0nchik'
-const WEBAPP_URL = process.env.WEBAPP_URL || 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=12'
+const WEBAPP_URL = process.env.WEBAPP_URL || 'https://bot-1798009298-9261-bart0s.bothost.tech/?v=13'
 const BOT_TOKEN = String(process.env.BOT_TOKEN || '').trim()
 const TURN_TIME_MS = 60_000
 if (!BOT_TOKEN) {

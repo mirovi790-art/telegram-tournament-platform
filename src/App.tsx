@@ -79,6 +79,8 @@ const APP_VERSION = 'v18'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо фортуны', poker: 'Texas Hold’em', durak: 'Дурак' }
 const POKER_HISTORY_ACTION_LABELS: Record<string, string> = { small_blind: 'Малый блайнд', big_blind: 'Большой блайнд', check: 'Чек', call: 'Колл', raise: 'Рейз', fold: 'Фолд', allin: 'Олл-ин' }
+type TournamentViewFilter = 'all' | 'open' | 'live' | 'scheduled' | 'mine' | 'favorites'
+type TournamentGameFilter = 'all' | 'poker' | 'durak' | 'wheel'
 const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.archive': 'Турнир перемещён в архив', 'tournament.restore': 'Турнир восстановлен', 'tournament.delete_permanent': 'Турнир удалён навсегда', 'game.availability': 'Изменена доступность игрового режима', 'backup.create': 'Создана резервная копия', 'backup.restore': 'Восстановлены данные из резервной копии', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически', 'tournament.waitlist.join': 'Вход в очередь ожидания', 'tournament.waitlist.already': 'Повторный запрос очереди', 'tournament.waitlist.leave': 'Выход из очереди', 'tournament.waitlist.promote': 'Игрок приглашён из очереди' }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -481,6 +483,16 @@ function App() {
   const [tournaments, setTournaments] = useState<Tournament[]>([])
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
   const [tab, setTab] = useState<'home' | 'tournaments' | 'results' | 'profile' | 'owner'>('tournaments')
+  const [tournamentQuery, setTournamentQuery] = useState('')
+  const [tournamentView, setTournamentView] = useState<TournamentViewFilter>('all')
+  const [tournamentGame, setTournamentGame] = useState<TournamentGameFilter>('all')
+  const [tournamentSort, setTournamentSort] = useState<'soonest' | 'popular' | 'newest'>('soonest')
+  const [favoriteTournamentIds, setFavoriteTournamentIds] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('global-games:favorites') || '[]')
+      return Array.isArray(saved) ? [...new Set(saved.filter((id) => typeof id === 'string'))].slice(0, 200) : []
+    } catch { return [] }
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -530,7 +542,13 @@ function App() {
   const showTempNotice = (t: string) => { setNotice(t); setTimeout(() => setNotice(null), 2500) }
   const askConfirm = (title: string, message: string, onConfirm: () => void | Promise<void>) => setConfirmModal({ open: true, title, message, onConfirm })
 
-  useEffect(() => { try { WebApp.setHeaderColor('#23163F'); WebApp.setBackgroundColor('#23163F') } catch {} }, [])
+  useEffect(() => {
+    try {
+      localStorage.setItem('global-games:favorites', JSON.stringify(favoriteTournamentIds))
+    } catch {}
+  }, [favoriteTournamentIds])
+
+  useEffect(() => { try { WebApp.setHeaderColor('#F4F6FA'); WebApp.setBackgroundColor('#F4F6FA') } catch {} }, [])
 
   const loadData = useCallback(async (silent = false) => {
     if (loadPromiseRef.current) return loadPromiseRef.current
@@ -696,6 +714,32 @@ function App() {
   const gameTournament = useMemo(() => tournaments.find((t) => t.id === gameId) || null, [tournaments, gameId])
   const standingsTournament = useMemo(() => tournaments.find((t) => t.id === standingsId) || null, [tournaments, standingsId])
   const activeTournaments = useMemo(() => tournaments.filter((t) => t.status === 'open' || t.status === 'live' || t.status === 'scheduled'), [tournaments])
+  const myTournaments = useMemo(() => tournaments.filter((t) => !!t.joined || !!t.isCreator || !!t.canManage), [tournaments])
+  const visibleTournaments = useMemo(() => {
+    const query = tournamentQuery.trim().toLocaleLowerCase('ru-RU')
+    const filtered = tournaments.filter((t) => {
+      if (tournamentGame !== 'all' && t.gameType !== tournamentGame) return false
+      if (tournamentView === 'open' && t.status !== 'open') return false
+      if (tournamentView === 'live' && t.status !== 'live') return false
+      if (tournamentView === 'scheduled' && t.status !== 'scheduled') return false
+      if (tournamentView === 'mine' && !t.joined && !t.isCreator && !t.canManage) return false
+      if (tournamentView === 'favorites' && !favoriteTournamentIds.includes(t.id)) return false
+      if (query) {
+        const haystack = [t.title, t.description, GAME_LABELS[t.gameType], t.creatorInfo?.firstName || '']
+          .join(' ').toLocaleLowerCase('ru-RU')
+        if (!haystack.includes(query)) return false
+      }
+      return true
+    })
+    return filtered.sort((a, b) => {
+      if (tournamentSort === 'popular') return (b.participantsCount || 0) - (a.participantsCount || 0)
+      if (tournamentSort === 'newest') return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      return new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+    })
+  }, [tournaments, tournamentQuery, tournamentGame, tournamentView, tournamentSort, favoriteTournamentIds])
+  const toggleFavoriteTournament = (id: string) => {
+    setFavoriteTournamentIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id].slice(-200))
+  }
   const finishedTournaments = useMemo(() => tournaments.filter((t) => t.status === 'finished' && (t.isOwner || (myId ? t.participants.includes(myId) : false))), [tournaments, myId])
 
   const handleJoin = (id: string) => {
@@ -898,12 +942,45 @@ function App() {
 
       {tab === 'home' && (
         <>
-          <div className="hero-card"><h1>Привет, {dName}! 👋</h1><p className="role-pill">{roleLabel}</p></div>
-          {announcements.length > 0 && <div className="card ann-card"><p className="ann-title">📣 Объявления</p>{announcements.slice(0, 3).map((a) => <div key={a.id} className="ann-item"><p>{a.text}</p><p className="hint">{formatDate(a.createdAt)}</p></div>)}</div>}
-          <div className="card"><p><strong>Актуальные турниры:</strong> {activeTournaments.length}</p></div>
+          <section className="dashboard-hero">
+            <div className="dashboard-hero-copy">
+              <span className="eyebrow">GLOBAL GAMES / ARENA</span>
+              <h1>С возвращением, {dName}</h1>
+              <p>Турниры, соперники и новые победы — всё в одном месте.</p>
+              <span className="role-pill">{roleLabel}</span>
+            </div>
+            <div className="dashboard-hero-actions">
+              <button className="primary-btn" onClick={() => setTab('tournaments')}>Найти турнир <span aria-hidden="true">→</span></button>
+              {myTournaments.length > 0 && <button className="secondary-btn" onClick={() => { setTournamentView('mine'); setTab('tournaments') }}>Мои турниры</button>}
+            </div>
+          </section>
+          <div className="dashboard-grid">
+            <button className="dashboard-stat" onClick={() => { setTournamentView('all'); setTab('tournaments') }}>
+              <span className="dashboard-stat-label">Доступно</span><strong>{activeTournaments.length}</strong><span>активных турниров</span>
+            </button>
+            <button className="dashboard-stat" onClick={() => { setTournamentView('mine'); setTab('tournaments') }}>
+              <span className="dashboard-stat-label">Моё участие</span><strong>{myTournaments.length}</strong><span>турниров и игр</span>
+            </button>
+            <button className="dashboard-stat" onClick={() => { setTournamentView('favorites'); setTab('tournaments') }}>
+              <span className="dashboard-stat-label">Избранное</span><strong>{favoriteTournamentIds.length}</strong><span>сохранённых турниров</span>
+            </button>
+          </div>
+          {announcements.length > 0 && (
+            <section className="card dashboard-announcements">
+              <div className="section-heading"><div><h2>Новости платформы</h2><p className="section-caption">Объявления организаторов</p></div><span className="soft-icon">↗</span></div>
+              {announcements.slice(0, 3).map((a) => <div key={a.id} className="ann-item"><p>{a.text}</p><p className="hint">{formatDate(a.createdAt)}</p></div>)}
+            </section>
+          )}
           {activeTournaments.length > 0 ? (
-            <div className="card highlight-card"><p className="tournament-title">{activeTournaments[0].title}</p><p className="hint">{GAME_LABELS[activeTournaments[0].gameType]} · {STATUS_LABELS[activeTournaments[0].status]} · Участников: {activeTournaments[0].participantsCount ?? 0}</p><button className="primary-btn" onClick={() => setTab('tournaments')}>К турнирам</button></div>
-          ) : <div className="card"><p>Нет активных турниров.</p></div>}
+            <section className="card dashboard-featured">
+              <div className="section-heading"><div><h2>Сейчас на арене</h2><p className="section-caption">Ближайшая доступная игра</p></div><span className="live-dot-label">АКТИВНО</span></div>
+              <strong className="tournament-title">{activeTournaments[0].title}</strong>
+              <p className="hint">{GAME_LABELS[activeTournaments[0].gameType]} · {STATUS_LABELS[activeTournaments[0].status]} · {activeTournaments[0].participantsCount ?? 0} участников</p>
+              <button className="primary-btn" onClick={() => { setSelectedId(activeTournaments[0].id); setTab('tournaments') }}>Подробнее <span aria-hidden="true">→</span></button>
+            </section>
+          ) : (
+            <div className="card empty-state"><h3>Пока нет активных игр</h3><p>Загляни позже или посмотри завершённые турниры.</p><button className="secondary-btn" onClick={() => setTab('results')}>Смотреть результаты</button></div>
+          )}
         </>
       )}
 
@@ -918,8 +995,37 @@ function App() {
             <div className="hero-mark" aria-hidden="true">♠</div>
           </section>
           <div className="section-heading">
-            <div><h2>Открытые игры</h2><p className="section-caption">{activeTournaments.length} активных турниров</p></div>
-            {(me?.isOwner || me?.role === 'admin') && <button className="orange-btn small create-button" onClick={() => setShowCreate((v) => !v)}>＋ Создать</button>}
+            <div><h2>Все турниры</h2><p className="section-caption">Найдено: {visibleTournaments.length} · Активно: {activeTournaments.length}</p></div>
+            {(me?.isOwner || me?.role === 'admin' || tournaments.some((t) => t.canManage)) && <button className="primary-btn small create-button" onClick={() => setShowCreate((v) => !v)}>＋ Создать</button>}
+          </div>
+          <div className="discovery-controls">
+            <label className="search-field">
+              <span aria-hidden="true">⌕</span>
+              <input value={tournamentQuery} onChange={(e) => setTournamentQuery(e.target.value)} placeholder="Поиск по названию, игре или организатору" aria-label="Поиск турниров" />
+              {tournamentQuery && <button type="button" onClick={() => setTournamentQuery('')} aria-label="Очистить поиск">×</button>}
+            </label>
+            <div className="filter-chips" role="group" aria-label="Фильтр по состоянию">
+              {([
+                ['all', 'Все'],
+                ['open', 'Регистрация'],
+                ['live', 'Идут сейчас'],
+                ['scheduled', 'Скоро'],
+                ['mine', 'Мои'],
+                ['favorites', 'Избранное']
+              ] as [TournamentViewFilter, string][]).map(([value, label]) => (
+                <button key={value} type="button" className={tournamentView === value ? 'active' : ''} onClick={() => setTournamentView(value)}>
+                  {label}{value === 'favorites' && favoriteTournamentIds.length > 0 ? ` · ${favoriteTournamentIds.length}` : ''}
+                </button>
+              ))}
+            </div>
+            <div className="filter-select-row">
+              <label><span>Игра</span><select value={tournamentGame} onChange={(e) => setTournamentGame(e.target.value as TournamentGameFilter)}>
+                <option value="all">Все игры</option><option value="poker">Texas Hold’em</option><option value="durak">Дурак</option><option value="wheel">Колесо</option>
+              </select></label>
+              <label><span>Сортировка</span><select value={tournamentSort} onChange={(e) => setTournamentSort(e.target.value as 'soonest' | 'popular' | 'newest')}>
+                <option value="soonest">По дате старта</option><option value="popular">По участникам</option><option value="newest">Сначала новые</option>
+              </select></label>
+            </div>
           </div>
           {showCreate && (me?.isOwner || me?.role === 'admin') && (
             <form className="card form" onSubmit={handleCreate}>
@@ -951,10 +1057,12 @@ function App() {
               <div className="row-gap"><button type="submit" className="primary-btn">Создать</button><button type="button" className="secondary-btn" onClick={() => setShowCreate(false)}>Отмена</button></div>
             </form>
           )}
-          {tournaments.length === 0 && (
-            <div className="empty-state card"><div className="empty-state-icon">♣</div><h3>Пока нет турниров</h3><p>Когда организатор создаст игру, она появится здесь.</p></div>
-          )}
-          {tournaments.map((t) => {
+          {tournaments.length === 0 ? (
+            <div className="empty-state card"><div className="empty-state-icon">GG</div><h3>Пока нет турниров</h3><p>Когда организатор создаст игру, она появится здесь.</p></div>
+          ) : visibleTournaments.length === 0 ? (
+            <div className="empty-state card"><div className="empty-state-icon">⌕</div><h3>Ничего не найдено</h3><p>Попробуй изменить запрос или фильтры.</p><button className="secondary-btn" onClick={() => { setTournamentQuery(''); setTournamentView('all'); setTournamentGame('all') }}>Сбросить фильтры</button></div>
+          ) : null}
+          {visibleTournaments.map((t) => {
             const isPriv = t.visibility === 'private'; const canJoin = t.status === 'open' || t.status === 'scheduled'
             const privil = !!t.canManage || !!t.isCreator; const direct = !isPriv || privil
             const statusClass = `badge status-${t.status}`
@@ -967,6 +1075,11 @@ function App() {
                     <strong className="tournament-title">{t.title}</strong>
                   </div>
                   <span className={statusClass}>{STATUS_LABELS[t.status]}</span>
+                  <button type="button" className={`favorite-btn ${favoriteTournamentIds.includes(t.id) ? 'is-favorite' : ''}`}
+                    aria-label={favoriteTournamentIds.includes(t.id) ? 'Убрать из избранного' : 'Добавить в избранное'}
+                    aria-pressed={favoriteTournamentIds.includes(t.id)} onClick={() => toggleFavoriteTournament(t.id)}>
+                    {favoriteTournamentIds.includes(t.id) ? '★' : '☆'}
+                  </button>
                 </div>
                 <div className="tournament-meta-grid">
                   <div className="tournament-meta-item"><span className="meta-icon">◷</span><span>{formatDate(t.startAt)}</span></div>

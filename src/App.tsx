@@ -1623,7 +1623,7 @@ function App() {
                         })}
                       </div>
                       <div style={{ position: 'absolute', zIndex: 2, left: '50%', top: -13, transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '14px solid transparent', borderRight: '14px solid transparent', borderTop: '28px solid #FFF2C9', filter: 'drop-shadow(0 2px 3px rgba(0,0,0,.5))' }} />
-                      <div style={{ position: 'absolute', zIndex: 2, left: '50%', top: '50%', transform: 'translate(-50%,-50%)', width: 76, height: 76, borderRadius: '50%', background: '#FFF4D8', border: '6px solid #D7B35C', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#43295C', fontWeight: 900 }}>GG</div>
+                      <div className="wheel-center-modern" style={{ position: 'absolute', zIndex: 2, left: '50%', top: '50%', transform: 'translate(-50%,-50%)', width: 76, height: 76 }}>GG</div>
                     </div>
                     <p style={{ textAlign: 'center', marginTop: 12, color: '#F6E8C7' }}>Очки за удачу · без денежных ставок</p>
                   </div>

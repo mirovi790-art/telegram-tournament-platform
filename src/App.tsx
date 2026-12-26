@@ -1132,12 +1132,36 @@ function App() {
 
       {tab === 'profile' && (
         <>
-          <h1>Профиль</h1>
-          <div className="card"><div className="profile-header"><Avatar photoUrl={myPhoto} name={dName} size={48} /><div><p><strong>{dName}</strong></p><p className="hint">{roleLabel}</p></div></div>
-            <p><strong>ID:</strong> {me?.user?.id ?? '—'}</p><p><strong>Username:</strong> {me?.user?.username ? '@' + me.user.username : '—'}</p><p><strong>ID владельца:</strong> {me?.ownerId}</p>
+          <section className="profile-hero">
+            <Avatar photoUrl={myPhoto} name={dName} size={58} />
+            <div className="profile-hero-copy">
+              <span className="eyebrow">АККАУНТ GLOBAL GAMES</span>
+              <h1>{dName}</h1>
+              <span className="role-pill">{roleLabel}</span>
+            </div>
+          </section>
+          <div className="profile-kpis">
+            <button onClick={() => { setTournamentView('mine'); setTab('tournaments') }}>
+              <span>Мои турниры</span><strong>{myTournaments.length}</strong><small>участие и управление</small>
+            </button>
+            <button onClick={() => { setTournamentView('favorites'); setTab('tournaments') }}>
+              <span>Избранное</span><strong>{favoriteTournamentIds.length}</strong><small>сохранённые игры</small>
+            </button>
+            <button onClick={() => setTab('results')}>
+              <span>Результаты</span><strong>{finishedTournaments.length}</strong><small>завершённые турниры</small>
+            </button>
           </div>
-          <button className="secondary-btn" onClick={() => loadData(false)}>Обновить</button>
-          <p className="hint" style={{ textAlign: 'center', marginTop: 18, opacity: 0.6 }}>Версия: {APP_VERSION}</p>
+          <section className="card profile-details">
+            <div className="section-heading"><div><h2>Данные аккаунта</h2><p className="section-caption">Профиль Telegram</p></div><span className="soft-icon">✓</span></div>
+            <div className="profile-detail-row"><span>Имя</span><strong>{dName}</strong></div>
+            <div className="profile-detail-row"><span>Username</span><strong>{me?.user?.username ? '@' + me.user.username : 'Не указан'}</strong></div>
+            <div className="profile-detail-row"><span>Статус</span><strong>{roleLabel}</strong></div>
+            <div className="profile-detail-row"><span>Telegram ID</span><strong>{me?.user?.id ?? '—'}</strong></div>
+          </section>
+          <div className="profile-actions">
+            <button className="secondary-btn" onClick={() => loadData(false)}>Обновить данные</button>
+            <span className="profile-version">Global Games · {APP_VERSION}</span>
+          </div>
         </>
       )}
 

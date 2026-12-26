@@ -482,7 +482,7 @@ function App() {
   const [me, setMe] = useState<MeResponse | null>(null)
   const [tournaments, setTournaments] = useState<Tournament[]>([])
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
-  const [tab, setTab] = useState<'home' | 'tournaments' | 'results' | 'profile' | 'owner'>('tournaments')
+  const [tab, setTab] = useState<'home' | 'tournaments' | 'results' | 'profile' | 'owner'>('home')
   const [tournamentQuery, setTournamentQuery] = useState('')
   const [tournamentView, setTournamentView] = useState<TournamentViewFilter>('all')
   const [tournamentGame, setTournamentGame] = useState<TournamentGameFilter>('all')
@@ -950,7 +950,7 @@ function App() {
               <span className="role-pill">{roleLabel}</span>
             </div>
             <div className="dashboard-hero-actions">
-              <button className="primary-btn" onClick={() => setTab('tournaments')}>Найти турнир <span aria-hidden="true">→</span></button>
+              <button className="primary-btn" onClick={() => { setTournamentView('all'); setTournamentQuery(''); setTab('tournaments') }}>Найти турнир <span aria-hidden="true">→</span></button>
               {myTournaments.length > 0 && <button className="secondary-btn" onClick={() => { setTournamentView('mine'); setTab('tournaments') }}>Мои турниры</button>}
             </div>
           </section>

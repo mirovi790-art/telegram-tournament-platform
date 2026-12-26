@@ -1400,13 +1400,13 @@ function App() {
                               const mine = table.id === lobbyData.tableId
                               const status = table.finalTable ? 'Финальный стол' : table.status === 'hand_in_progress' ? 'Идёт раздача' : 'Ожидание'
                               return (
-                                <div key={table.id} style={{ padding: 10, borderRadius: 12, background: mine ? '#1D684D' : '#34234F', border: mine ? '1px solid #72D6A4' : '1px solid #6B4E91', minWidth: 0 }}>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
-                                    <strong style={{ color: '#fff', fontSize: 12 }}>{table.name}</strong>
-                                    {mine && <span style={{ color: '#C8FFE0', fontSize: 10, fontWeight: 800 }}>ВАШ СТОЛ</span>}
+                                <div key={table.id} className={`lobby-table-card ${mine ? 'is-mine' : ''}`}>
+                                  <div className="lobby-table-card-head">
+                                    <strong className="lobby-table-card-title">{table.name}</strong>
+                                    {mine && <span className="lobby-table-mine">ВАШ СТОЛ</span>}
                                   </div>
-                                  <div style={{ color: '#E1D6EF', fontSize: 11, marginTop: 5 }}>Игроки: {table.playersCount}/{table.maxSeats}</div>
-                                  <div style={{ color: table.finalTable ? '#FFE09A' : '#B8A5D0', fontSize: 10, marginTop: 3 }}>{status}</div>
+                                  <div className="lobby-table-meta">Игроки: {table.playersCount}/{table.maxSeats}</div>
+                                  <div className={`lobby-table-status ${table.finalTable ? 'is-final' : ''}`}>{status}</div>
                                 </div>
                               )
                             })}

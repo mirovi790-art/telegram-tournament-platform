@@ -1143,6 +1143,102 @@
         *, *::before, *::after { scroll-behavior:auto !important; animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
       }
 
+    
+      /* Game modals: Durak, Wheel and standings */
+      .game-modal { max-width:560px !important; color:var(--ui-text) !important; }
+      .game-modal h2 { color:var(--ui-text) !important; }
+      .durak-game-modal { padding:17px !important; }
+      .durak-status-strip, .wheel-status-strip {
+        display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:9px;
+        margin:10px 0 12px; padding:11px 12px; border-radius:12px;
+        background:#F1F4F9; border:1px solid #E2E9F1; color:#5F7087; font-size:11px;
+      }
+      .durak-status-strip strong { color:#172A42 !important; }
+      .durak-player-list { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:12px; }
+      .durak-player-chip {
+        display:flex; flex-direction:column; gap:3px; min-width:90px; padding:9px 10px;
+        border-radius:11px; background:#F2F5F9; border:1px solid #E2E9F1; color:#172A42;
+      }
+      .durak-player-chip strong { color:#20334B !important; font-size:11px; }
+      .durak-player-chip span { color:#8291A4; font-size:10px; }
+      .durak-player-chip.is-current { background:#EAF0FF; border-color:#BCC9FF; }
+      .durak-player-chip.is-current strong { color:#405BD0 !important; }
+      .durak-player-chip.is-me { box-shadow:inset 3px 0 0 #4D67E8; }
+      .durak-board {
+        min-height:110px; margin-bottom:12px; padding:12px; border-radius:14px;
+        background:#EAF2F1; border:1px solid #D8E8E3; color:#244B42;
+      }
+      .durak-board > strong { color:#244B42 !important; font-size:12px; }
+      .durak-board-cards { display:flex; flex-wrap:wrap; gap:9px; margin-top:10px; }
+      .durak-pair {
+        display:flex; flex-direction:column; gap:6px; align-items:center; justify-content:center;
+        min-width:52px; min-height:70px; padding:7px 9px !important; border-radius:9px !important;
+        color:#24364B !important; background:#fff !important; border:1px solid #D8E1EC !important;
+        box-shadow:0 3px 8px rgba(30,48,70,.08) !important;
+      }
+      .durak-pair:disabled { opacity:.9 !important; }
+      .durak-pair.is-selected { border:2px solid var(--ui-accent) !important; background:#F0F3FF !important; }
+      .durak-pair .is-defense { color:#128765; font-weight:800; }
+      .durak-pair .is-empty { color:#A0ADBB; }
+      .durak-empty-board { color:#8A9AAE; font-size:11px; align-self:center; padding:10px 2px; }
+      .durak-turn-label { color:#36506B !important; font-size:12px; font-weight:800; margin:9px 0 10px !important; }
+      .durak-hand {
+        display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:7px;
+        padding:11px; border:1px solid var(--ui-border); background:#F4F7FA; border-radius:14px;
+      }
+      .durak-hand-card {
+        display:flex; flex-direction:column; justify-content:space-between; align-items:flex-start;
+        width:48px; min-width:48px; min-height:70px !important; padding:8px 7px !important;
+        background:#fff !important; color:#21354C !important; border:1px solid #D3DDE8 !important;
+        border-radius:9px !important; box-shadow:0 3px 7px rgba(23,43,66,.08) !important;
+        font-size:13px !important; font-weight:850 !important;
+      }
+      .durak-hand-card.is-red { color:#D04A5E !important; }
+      .durak-hand-card:disabled { opacity:.55 !important; }
+      .durak-finished, .wheel-finished {
+        margin-top:10px; padding:14px; border-radius:13px;
+        color:#176C52; background:#E7F6F0; border:1px solid #CDEBDF;
+      }
+      .durak-finished strong, .wheel-finished strong { color:#176C52 !important; }
+      .durak-finished p { color:#55766C !important; margin:5px 0 0; font-size:12px; }
+      .wheel-game-modal .game-stage { background:#F4F7FB !important; border:1px solid var(--ui-border) !important; border-radius:17px !important; }
+      .wheel-center-modern {
+        display:flex; justify-content:center; align-items:center; border-radius:50%;
+        color:#3F59D2; background:#fff; border:5px solid #DCE4FF; box-shadow:0 4px 14px rgba(30,48,70,.16);
+        font-size:16px; font-weight:900; letter-spacing:-.04em;
+      }
+      .wheel-status-strip { color:#40556D; }
+      .wheel-status-strip strong { color:#1A2C44 !important; }
+      .wheel-last-spin {
+        margin-bottom:10px; padding:11px; text-align:center; border-radius:12px;
+        color:#14785A; background:#E7F6F0; border:1px solid #CDEBDF; font-size:12px;
+      }
+      .wheel-last-spin strong { color:#14785A !important; }
+      .wheel-standing-row {
+        display:flex; align-items:center; justify-content:space-between; gap:8px;
+        padding:10px; border-radius:10px; background:#F6F8FB; border:1px solid #E3E9F0; color:#53657C; font-size:11px;
+      }
+      .wheel-standing-row strong { color:#1A2E47 !important; }
+      .wheel-standing-row small { color:#8796A8; font-size:9px; }
+      .wheel-standing-row.is-first { background:#FFF7E9; border-color:#F0DEBA; }
+      .wheel-standing-row.is-first strong { color:#986414 !important; }
+      .standings-summary {
+        margin:8px 0 12px; padding:14px; border-radius:13px;
+        background:#F1F4FA; border:1px solid #E0E7F1;
+      }
+      .standings-summary-title { color:#1A2B43 !important; font-weight:800; margin:0 0 5px !important; }
+      .standings-row {
+        display:flex; align-items:center; gap:9px; margin-bottom:7px; padding:9px 10px;
+        border-radius:12px; background:#F7F9FC; border:1px solid #E4EAF1;
+      }
+      .standings-row.is-first { background:#FFF8EB; border-color:#EEDDBD; }
+      .standings-place { min-width:22px; color:#74859A; font-size:12px; font-weight:850; }
+      .standings-player { flex:1; min-width:0; }
+      .standings-name { color:#20334B; font-size:12px; font-weight:750; }
+      .standings-winner { color:#A16E1F; font-size:9px; font-weight:750; margin-top:2px; }
+      .standings-score { color:#4A64D7; font-size:11px; font-weight:800; white-space:nowrap; }
+      .standings-prize { color:#667A91; font-size:10px; font-weight:650; text-align:right; }
+
     </style>
   </head>
   <body>

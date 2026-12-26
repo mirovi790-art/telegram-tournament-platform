@@ -1518,16 +1518,16 @@ function App() {
 
       {standingsTournament && (
         <div className="modal-backdrop" onClick={() => setStandingsId(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ background: '#2A1B4D', border: '3px solid #5C4A8F' }}>
+          <div className="modal-sheet standings-modal" onClick={(e) => e.stopPropagation()}>
             <div className="row-between"><h2 style={{ color: '#fff' }}>Итоги</h2><button className="close-btn" style={{ background: '#3A2A6A', color: '#fff', border: '2px solid #5C4A8F' }} onClick={() => setStandingsId(null)}>×</button></div>
-            <div style={{ background: '#3A2766', border: '2px solid #5C4A8F', borderRadius: 16, padding: 14, margin: '8px 0' }}><p style={{ color: '#fff' }}><strong>{standingsTournament.title}</strong></p><p className="hint" style={{ color: '#B8A5D0' }}>{formatDate(standingsTournament.endAt)}</p></div>
+            <div className="standings-summary"><p className="standings-summary-title">{standingsTournament.title}</p><p className="hint">{formatDate(standingsTournament.endAt)}</p></div>
             {buildStandings(standingsTournament).map((p, i) => (
-              <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#3A2766', border: '2px solid #5C4A8F', borderRadius: 12, padding: 8, marginBottom: 6 }}>
-                <span style={{ fontWeight: 900, color: '#FFD080', minWidth: 24 }}>{p.place || i + 1}</span>
-                <Avatar photoUrl={p.photoUrl} name={p.firstName} size={28} winner={p.place === 1} />
-                <div style={{ flex: 1 }}><div style={{ color: '#fff', fontWeight: 700 }}>{p.firstName}</div>{p.place === 1 && <div style={{ color: '#FFD080', fontSize: 11 }}>🏆 Победитель</div>}</div>
-                {typeof p.points === 'number' ? <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.points} очков</span> : typeof p.stack === 'number' && <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.stack} 🪙</span>}
-                {p.prize && <span style={{ color: '#D9C6FF', fontSize: 12, fontWeight: 700, textAlign: 'right' }}>🎁 {p.prize}</span>}
+              <div key={p.id} className={`standings-row ${p.place === 1 ? 'is-first' : ''}`}>
+                <span className="standings-place">{p.place || i + 1}</span>
+                <Avatar photoUrl={p.photoUrl} name={p.firstName} size={32} winner={p.place === 1} />
+                <div className="standings-player"><div className="standings-name">{p.firstName}</div>{p.place === 1 && <div className="standings-winner">Чемпион турнира</div>}</div>
+                {typeof p.points === 'number' ? <span className="standings-score">{p.points} очков</span> : typeof p.stack === 'number' && <span className="standings-score">{p.stack} фишек</span>}
+                {p.prize && <span className="standings-prize">{p.prize}</span>}
               </div>
             ))}
           </div>

@@ -1540,7 +1540,7 @@ function App() {
 
       {gameTournament && gameTournament.gameType === 'durak' && (
         <div className="modal-backdrop" onClick={() => setGameId(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, background: '#25163F', color: '#fff', border: '2px solid #6B4E91' }}>
+          <div className="modal-sheet game-modal durak-game-modal" onClick={(e) => e.stopPropagation()}>
             <div className="row-between">
               <h2>🃏 {gameTournament.title}</h2>
               <button className="close-btn" onClick={() => setGameId(null)}>×</button>
@@ -1553,41 +1553,42 @@ function App() {
               const displayName = (id: number) => gameTournament.participantsInfo?.find((p) => p.id === id)?.firstName || `Игрок #${String(id).slice(-4)}`
               return (
                 <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', margin: '10px 0', padding: 10, borderRadius: 12, background: '#3B2A5D' }}>
-                    <span>Колода: {durakState.deckCount}</span><span>Козырь: {durakState.trumpSuit}</span><span>Карта: {durakState.trumpCard.rank}{durakState.trumpCard.suit}</span>
+                  <div className="durak-status-strip">
+                    <span>Колода <strong>{durakState.deckCount}</strong></span><span>Козырь <strong>{durakState.trumpSuit}</strong></span><span>Старшая карта <strong>{durakState.trumpCard.rank}{durakState.trumpCard.suit}</strong></span>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                  <div className="durak-player-list">
                     {durakState.players.map((player) => (
-                      <div key={player.id} style={{ padding: 8, borderRadius: 10, background: player.id === durakState.currentPlayerId ? '#276B57' : '#3B2A5D', minWidth: 90 }}>
-                        <strong>{displayName(player.id)}</strong><div style={{ fontSize: 12, opacity: .8 }}>{player.cardsCount} карт{player.id === myId ? ' · вы' : ''}</div>
+                      <div key={player.id} className={`durak-player-chip ${player.id === durakState.currentPlayerId ? 'is-current' : ''} ${player.id === myId ? 'is-me' : ''}`}>
+                        <strong>{displayName(player.id)}</strong><span>{player.cardsCount} карт{player.id === myId ? ' · вы' : ''}</span>
                       </div>
                     ))}
                   </div>
-                  <div style={{ minHeight: 105, padding: 12, borderRadius: 14, background: '#174B43', marginBottom: 12 }}>
-                    <strong>Стол</strong>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 10 }}>
-                      {durakState.table.length === 0 ? <span style={{ opacity: .7 }}>Карты ещё не выложены</span> : durakState.table.map((pair, index) => (
-                        <button key={index} disabled={!isDefending || !!pair.defense} onClick={() => setDurakTargetIndex(index)} style={{ border: durakTargetIndex === index ? '3px solid #FFD36E' : '1px solid #E8E5EF', borderRadius: 8, background: '#FFFDF7', color: '#25163F', padding: '7px 10px', minWidth: 52 }}>
-                          <div>{pair.attack.rank}{pair.attack.suit}</div><div style={{ color: '#16845D' }}>{pair.defense ? `${pair.defense.rank}${pair.defense.suit}` : '—'}</div>
+                  <div className="durak-board">
+                    <strong>Игровой стол</strong>
+                    <div className="durak-board-cards">
+                      {durakState.table.length === 0 ? <span className="durak-empty-board">Карты ещё не выложены</span> : durakState.table.map((pair, index) => (
+                        <button key={index} disabled={!isDefending || !!pair.defense} onClick={() => setDurakTargetIndex(index)}
+                          className={`durak-pair ${durakTargetIndex === index ? 'is-selected' : ''}`}>
+                          <span>{pair.attack.rank}{pair.attack.suit}</span><span className={pair.defense ? 'is-defense' : 'is-empty'}>{pair.defense ? `${pair.defense.rank}${pair.defense.suit}` : '—'}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                   {durakState.phase === 'finished' ? (
-                    <div style={{ padding: 12, background: '#3B2A5D', borderRadius: 12 }}>
-                      <strong>Игра завершена</strong><p style={{ marginTop: 6 }}>Победители: {durakState.winnerIds.map(displayName).join(', ') || 'Нет'}</p>
+                    <div className="durak-finished">
+                      <strong>Игра завершена</strong><p>Победители: {durakState.winnerIds.map(displayName).join(', ') || 'Нет'}</p>
                       {durakState.loserId != null && <p>Дурак: {displayName(durakState.loserId)}</p>}
                     </div>
                   ) : (
                     <>
-                      <p style={{ margin: '8px 0 12px', color: '#E8DDF8' }}>{myTurn ? 'Ваш ход' : `Ход: ${durakState.currentPlayerId == null ? '—' : displayName(durakState.currentPlayerId)}`}</p>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', padding: 10, background: '#3B2A5D', borderRadius: 12 }}>
+                      <p className="durak-turn-label">{myTurn ? 'Ваш ход' : `Ход: ${durakState.currentPlayerId == null ? '—' : displayName(durakState.currentPlayerId)}`}</p>
+                      <div className="durak-hand">
                         {(myPlayer?.hand || []).map((card) => (
-                          <button key={card.id} disabled={!myTurn} onClick={() => isDefending ? (durakTargetIndex == null ? setError('Сначала выберите атакующую карту на столе') : void handleDurakAction('play', card.id, durakTargetIndex)) : isAttacking ? void handleDurakAction('play', card.id) : undefined} style={{ minWidth: 48, padding: '10px 8px', borderRadius: 9, background: '#FFFDF7', border: '1px solid #D9D2E5', color: ['♥','♦'].includes(card.suit) ? '#D33B53' : '#25163F', fontWeight: 800, opacity: myTurn ? 1 : .6 }}>
-                            {card.rank}{card.suit}
+                          <button key={card.id} disabled={!myTurn} onClick={() => isDefending ? (durakTargetIndex == null ? setError('Сначала выберите атакующую карту на столе') : void handleDurakAction('play', card.id, durakTargetIndex)) : isAttacking ? void handleDurakAction('play', card.id) : undefined} className={`durak-hand-card ${['♥','♦'].includes(card.suit) ? 'is-red' : ''}`}>
+                            <span>{card.rank}</span><span>{card.suit}</span>
                           </button>
                         ))}
-                        {(!myPlayer?.hand || myPlayer.hand.length === 0) && <span>Ваших карт больше нет</span>}
+                        {(!myPlayer?.hand || myPlayer.hand.length === 0) && <span className="durak-empty-board">Ваших карт больше нет</span>}
                       </div>
                       <div className="row-gap" style={{ marginTop: 12 }}>
                         {isDefending && <button className="orange-btn" onClick={() => handleDurakAction('take')}>Взять карты</button>}
@@ -1604,13 +1605,13 @@ function App() {
 
       {gameTournament && gameTournament.gameType === 'wheel' && (
         <div className="modal-backdrop" onClick={() => setGameId(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, background: '#25163F', color: '#fff', border: '2px solid #6B4E91' }}>
+          <div className="modal-sheet game-modal wheel-game-modal" onClick={(e) => e.stopPropagation()}>
             <div className="row-between"><h2>🎡 {gameTournament.title}</h2><button className="close-btn" onClick={() => setGameId(null)}>×</button></div>
             {!wheelState ? <p className="hint">Подключаемся к колесу…</p> : (() => {
               const myTurn = wheelState.currentPlayerId === myId
               const displayName = (id: number) => gameTournament.participantsInfo?.find((p) => p.id === id)?.firstName || `Игрок #${String(id).slice(-4)}`
               const winners = wheelState.standings.filter((standing) => standing.place === 1)
-              const gradient = 'conic-gradient(#E7B84E 0deg 36deg, #287B60 36deg 72deg, #9472C7 72deg 108deg, #E07A52 108deg 144deg, #3F82B8 144deg 180deg, #D65B73 180deg 216deg, #65A86B 216deg 252deg, #B68B46 252deg 288deg, #5E68A8 288deg 324deg, #B05E9C 324deg 360deg)'
+              const gradient = 'conic-gradient(#4D67E8 0deg 36deg, #0E9D7B 36deg 72deg, #7D69C8 72deg 108deg, #E08B53 108deg 144deg, #3B87B7 144deg 180deg, #C95C73 180deg 216deg, #60A978 216deg 252deg, #B48A46 252deg 288deg, #536DA8 288deg 324deg, #A15E9C 324deg 360deg)'
               return (
                 <>
                   <div className="game-stage" style={{ padding: 18, background: '#34234F', borderRadius: 18, margin: '12px 0' }}>
@@ -1626,22 +1627,22 @@ function App() {
                     </div>
                     <p style={{ textAlign: 'center', marginTop: 12, color: '#F6E8C7' }}>Очки за удачу · без денежных ставок</p>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', padding: 10, borderRadius: 12, background: '#3B2A5D', marginBottom: 10 }}>
+                  <div className="wheel-status-strip">
                     <strong>{wheelState.phase === 'finished' ? 'Турнир завершён' : myTurn ? 'Ваш ход — крутите колесо' : `Ход: ${wheelState.currentPlayerId == null ? '—' : displayName(wheelState.currentPlayerId)}`}</strong>
                     <span>Спинов: {wheelState.history.length}/{wheelState.players.length}</span>
                   </div>
-                  {wheelState.lastSpin && <div style={{ padding: 10, borderRadius: 12, background: '#205D4C', marginBottom: 10, textAlign: 'center' }}><strong>{displayName(wheelState.lastSpin.playerId)}: +{wheelState.lastSpin.points} очков</strong></div>}
+                  {wheelState.lastSpin && <div className="wheel-last-spin"><strong>{displayName(wheelState.lastSpin.playerId)}: +{wheelState.lastSpin.points} очков</strong></div>}
                   {wheelState.phase === 'finished' ? (
-                    <div style={{ padding: 12, borderRadius: 12, background: '#3B2A5D' }}>
-                      <strong>🏆 Победители: {winners.map((standing) => displayName(standing.id)).join(', ') || '—'}</strong>
+                    <div className="wheel-finished">
+                      <strong>Победители: {winners.map((standing) => displayName(standing.id)).join(', ') || '—'}</strong>
                     </div>
                   ) : <button className="green-btn" disabled={!myTurn} onClick={handleWheelSpin} style={{ width: '100%', marginBottom: 12 }}>{myTurn ? '🎡 Крутить колесо' : 'Ожидание своего хода'}</button>}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 8 }}>
                     {wheelState.standings.map((standing) => {
                       const player = wheelState.players.find((item) => item.id === standing.id)
-                      return <div key={standing.id} style={{ padding: 9, borderRadius: 10, background: standing.place === 1 ? '#5B4626' : '#3B2A5D', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      return <div key={standing.id} className={`wheel-standing-row ${standing.place === 1 ? 'is-first' : ''}`}>
                         <span>{standing.place}. {displayName(standing.id)}</span><strong>{standing.points}</strong>
-                        <small>{player?.hasSpun ? 'готово' : 'ожидает'}</small>
+                        <small>{player?.hasSpun ? 'Готово' : 'Ожидает'}</small>
                       </div>
                     })}
                   </div>

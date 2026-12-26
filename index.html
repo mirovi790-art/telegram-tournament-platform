@@ -1115,6 +1115,10 @@
       .participants-list { display:flex; flex-direction:column; gap:7px; }
       .participants-row { color:var(--ui-text) !important; background:#F8FAFC !important; border:1px solid var(--ui-border) !important; border-radius:11px !important; padding:8px 10px !important; }
 
+      @media (min-width: 700px) {
+        .modal-backdrop { align-items:center !important; }
+        .modal-sheet { max-height:min(86vh,900px) !important; border-radius:20px !important; }
+      }
       @media (max-width: 420px) {
         body { padding-left:10px !important; padding-right:10px !important; }
         .app { max-width:100% !important; }

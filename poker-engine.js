@@ -24,6 +24,7 @@ export function normalizePokerConfig(tournament) {
   }
   if (!Array.isArray(tournament.participants)) tournament.participants = []
   tournament.participants = [...new Set(tournament.participants.map(Number).filter(Number.isSafeInteger))]
+  if (!Array.isArray(tournament.pokerHistory)) tournament.pokerHistory = []
   return tournament.pokerConfig
 }
 
@@ -244,6 +245,46 @@ function settlePots(tournament, eligibleIds, hands) {
   return { winners, winAmounts }
 }
 
+
+function recordPokerHandHistory(tournament, game, now = Date.now()) {
+  if (!game || game.historySaved) return false
+  if (!Array.isArray(tournament.pokerHistory)) tournament.pokerHistory = []
+  const showdownHands = game.showdownHands || {}
+  const players = Object.values(game.players || {}).map((player) => {
+    const hand = showdownHands[player.id]
+    return {
+      id: Number(player.id),
+      startingStack: Number(player.startingStack ?? 0),
+      endingStack: Math.max(0, Math.floor(Number(player.stack) || 0)),
+      totalContribution: Math.max(0, Math.floor(Number(player.totalContribution) || 0)),
+      folded: !!player.folded,
+      allIn: !!player.allIn,
+      cards: hand ? [...(player.cards || [])] : null,
+      handName: hand?.name || null,
+    }
+  })
+  const totalPot = players.reduce((sum, player) => sum + player.totalContribution, 0)
+  const hand = {
+    id: `${tournament.id || 'tournament'}:${game.tableId || tournament.activePokerTableId || 'table-1'}:${Number(game.handNumber) || 1}`,
+    handNumber: Number(game.handNumber) || 1,
+    tableId: game.tableId || tournament.activePokerTableId || 'table-1',
+    tableName: game.tableName || tournament.activePokerTableName || 'Стол №1',
+    startedAt: Number(game.startedAt) || now,
+    finishedAt: Number(game.finishedAt) || now,
+    communityCards: [...(game.communityCards || [])],
+    totalPot,
+    winners: (game.winners || []).map(Number),
+    winAmounts: { ...(game.winAmounts || {}) },
+    handNames: Object.fromEntries(Object.entries(showdownHands).map(([id, value]) => [String(id), value?.name || ''])),
+    players,
+    actions: (game.actionHistory || []).map((action) => ({ ...action })),
+  }
+  tournament.pokerHistory.unshift(hand)
+  if (tournament.pokerHistory.length > 1000) tournament.pokerHistory.length = 1000
+  game.historySaved = true
+  return true
+}
+
 export function finishShowdown(tournament, now = Date.now()) {
   const game = tournament.gameState
   if (!game || game.phase === 'finished') return false
@@ -252,6 +293,7 @@ export function finishShowdown(tournament, now = Date.now()) {
     game.phase = 'finished'
     game.finishedAt = now
     updateStacksFromGame(tournament)
+    recordPokerHandHistory(tournament, game, now)
     return true
   }
   if (active.length === 1) {
@@ -265,6 +307,7 @@ export function finishShowdown(tournament, now = Date.now()) {
     game.showdownHands = null
     game.finishedAt = now
     updateStacksFromGame(tournament)
+    recordPokerHandHistory(tournament, game, now)
     return true
   }
 
@@ -282,6 +325,7 @@ export function finishShowdown(tournament, now = Date.now()) {
   game.phase = 'finished'
   game.finishedAt = now
   updateStacksFromGame(tournament)
+  recordPokerHandHistory(tournament, game, now)
   return true
 }
 
@@ -336,6 +380,7 @@ export function startPokerHand(tournament, userExists = () => true, now = Date.n
     players[id] = {
       id,
       cards: [deck.pop(), deck.pop()],
+      startingStack: tournament.pokerStacks[id],
       stack: tournament.pokerStacks[id],
       bet: 0,
       totalContribution: 0,
@@ -373,6 +418,14 @@ export function startPokerHand(tournament, userExists = () => true, now = Date.n
   tournament.gameState = {
     phase: 'preflop',
     deck,
+    tableId: tournament.activePokerTableId || 'table-1',
+    tableName: tournament.activePokerTableName || 'Стол №1',
+    startedAt: now,
+    actionHistory: [
+      { playerId: Number(sbId), type: 'small_blind', amount: sbAmount, stackAfter: players[sbId].stack, betAfter: players[sbId].bet, potAfter: sbAmount, timestamp: now },
+      { playerId: Number(bbId), type: 'big_blind', amount: bbAmount, stackAfter: players[bbId].stack, betAfter: players[bbId].bet, potAfter: sbAmount + bbAmount, timestamp: now },
+    ],
+    historySaved: false,
     communityCards: [],
     players,
     pot: sbAmount + bbAmount,
@@ -459,7 +512,7 @@ export function startPokerTournament(tournament, userExists = () => true, now = 
   tournament.gameState = null
 
   for (const table of tables) {
-    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined }
+    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined, activePokerTableId: table.id, activePokerTableName: table.name }
     startPokerHand(subTournament, userExists, now)
     table.gameState = subTournament.gameState
   }
@@ -528,7 +581,7 @@ function maybeAutoStartMultiTablePoker(tournament, userExists, actorId, now, get
   multi.finalTable = nextTables.length === 1 && (oldTables.length > 1 || multi.finalTable || multi.initialTableCount > 1)
 
   for (const table of nextTables) {
-    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined }
+    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined, activePokerTableId: table.id, activePokerTableName: table.name }
     startPokerHand(subTournament, userExists, now)
     table.gameState = subTournament.gameState
   }
@@ -555,7 +608,7 @@ export function applyPokerAction(tournament, userId, action, amount, now = Date.
   if (Array.isArray(tournament.pokerTables?.tables)) {
     const table = tournament.pokerTables.tables.find((item) => item.id === tournament.pokerTables.playerTable?.[String(userId)])
     if (!table || !table.playerIds.includes(Number(userId))) throw new Error('Вы не назначены за игровой стол')
-    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined }
+    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined, activePokerTableId: table.id, activePokerTableName: table.name }
     applyPokerAction(subTournament, userId, action, amount, now)
     table.gameState = subTournament.gameState
     tournament.pokerStacks = subTournament.pokerStacks
@@ -650,6 +703,14 @@ export function applyPokerAction(tournament, userId, action, amount, now = Date.
     throw new Error('Неизвестное действие')
   }
 
+  game.actionHistory = Array.isArray(game.actionHistory) ? game.actionHistory : []
+  const actionInfo = player.lastAction || { type: action }
+  game.actionHistory.push({
+    playerId: Number(userId), type: actionInfo.type || action,
+    amount: actionInfo.amount ?? (action === 'raise' ? Math.round(Number(amount)) : undefined),
+    allIn: !!actionInfo.allIn, stackAfter: player.stack, betAfter: player.bet,
+    potAfter: game.pot, timestamp: now,
+  })
   updateStacksFromGame(tournament)
   advanceAfterAction(tournament, userId, now)
   return true
@@ -715,7 +776,7 @@ export function forceFoldPlayer(tournament, userId, now = Date.now(), eliminate 
   if (Array.isArray(tournament.pokerTables?.tables)) {
     const table = tournament.pokerTables.tables.find((item) => item.id === tournament.pokerTables.playerTable?.[String(userId)])
     if (!table) { if (eliminate) tournament.pokerStacks = { ...(tournament.pokerStacks || {}), [userId]: 0 }; return false }
-    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined }
+    const subTournament = { ...tournament, participants: table.playerIds, pokerStacks: tournament.pokerStacks, gameState: table.gameState, pokerTables: undefined, activePokerTableId: table.id, activePokerTableName: table.name }
     const changed = forceFoldPlayer(subTournament, userId, now, eliminate)
     table.gameState = subTournament.gameState
     tournament.pokerStacks = subTournament.pokerStacks
@@ -727,6 +788,8 @@ export function forceFoldPlayer(tournament, userId, now = Date.now(), eliminate 
   if (!player || player.folded || game.phase === 'finished') return false
   player.folded = true
   player.lastAction = { type: 'fold', kicked: true }
+  game.actionHistory = Array.isArray(game.actionHistory) ? game.actionHistory : []
+  game.actionHistory.push({ playerId: Number(userId), type: 'fold', kicked: true, stackAfter: eliminate ? 0 : player.stack, betAfter: player.bet, potAfter: game.pot, timestamp: now })
   if (eliminate) { player.stack = 0; tournament.pokerStacks = tournament.pokerStacks || {}; tournament.pokerStacks[userId] = 0 }
   if (activePlayers(tournament).length <= 1) finishShowdown(tournament, now)
   else if (Number(game.currentPlayerId) === Number(userId)) advanceAfterAction(tournament, userId, now)

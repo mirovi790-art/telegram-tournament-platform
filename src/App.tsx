@@ -58,11 +58,27 @@ interface WheelState {
   history: WheelSpin[]; lastSpin: WheelSpin | null
   standings: { id: number; points: number; place: number; hasSpun: boolean }[]
 }
+interface PokerHistoryPlayer extends ParticipantInfo {
+  startingStack: number; endingStack: number; totalContribution: number
+  folded: boolean; allIn: boolean; cards: string[] | null; handName: string | null
+}
+interface PokerHistoryAction {
+  playerId: number; type: string; amount?: number; allIn?: boolean; kicked?: boolean
+  stackAfter: number; betAfter: number; potAfter: number; timestamp: number
+  player?: ParticipantInfo
+}
+interface PokerHandHistory {
+  id: string; handNumber: number; tableId: string; tableName: string
+  startedAt: number; finishedAt: number; communityCards: string[]; totalPot: number
+  winners: number[]; winAmounts: Record<string, number>; handNames: Record<string, string>
+  players: PokerHistoryPlayer[]; actions: PokerHistoryAction[]
+}
 interface ConfirmState { open: boolean; title: string; message: string; onConfirm: () => void | Promise<void> }
 
-const APP_VERSION = 'v17'
+const APP_VERSION = 'v18'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо фортуны', poker: 'Texas Hold’em', durak: 'Дурак' }
+const POKER_HISTORY_ACTION_LABELS: Record<string, string> = { small_blind: 'Малый блайнд', big_blind: 'Большой блайнд', check: 'Чек', call: 'Колл', raise: 'Рейз', fold: 'Фолд', allin: 'Олл-ин' }
 const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.archive': 'Турнир перемещён в архив', 'tournament.restore': 'Турнир восстановлен', 'tournament.delete_permanent': 'Турнир удалён навсегда', 'game.availability': 'Изменена доступность игрового режима', 'backup.create': 'Создана резервная копия', 'backup.restore': 'Восстановлены данные из резервной копии', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически', 'tournament.waitlist.join': 'Вход в очередь ожидания', 'tournament.waitlist.already': 'Повторный запрос очереди', 'tournament.waitlist.leave': 'Выход из очереди', 'tournament.waitlist.promote': 'Игрок приглашён из очереди' }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -155,6 +171,46 @@ function PokerFullscreen({ tournament, pokerState, myId, tick, canModerate, onEx
   const wa = pokerState?.winAmounts || {}
   const [raiseModal, setRaiseModal] = useState({ open: false, min: 0, max: 0, value: '' })
   const [menuPlayer, setMenuPlayer] = useState<PokerPlayer | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyHands, setHistoryHands] = useState<PokerHandHistory[]>([])
+  const [historyTotal, setHistoryTotal] = useState(0)
+  const [historyOffset, setHistoryOffset] = useState(0)
+  const [historyHasMore, setHistoryHasMore] = useState(false)
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false)
+  const openHistory = async () => {
+    setHistoryOpen(true)
+    setHistoryLoading(true)
+    setHistoryHands([])
+    setHistoryOffset(0)
+    setHistoryHasMore(false)
+    try {
+      const result = await apiFetch<{ hands: PokerHandHistory[]; total: number; nextOffset: number; hasMore: boolean }>(`/api/tournaments/${encodeURIComponent(tournament.id)}/poker/history?limit=50&offset=0`)
+      setHistoryHands(result.hands || [])
+      setHistoryTotal(Number(result.total || 0))
+      setHistoryOffset(Number(result.nextOffset || 0))
+      setHistoryHasMore(!!result.hasMore)
+    } catch (error) {
+      onError(error instanceof Error ? error.message : 'Не удалось загрузить историю раздач')
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
+  const loadMoreHistory = async () => {
+    if (historyLoadingMore || !historyHasMore) return
+    setHistoryLoadingMore(true)
+    try {
+      const result = await apiFetch<{ hands: PokerHandHistory[]; total: number; nextOffset: number; hasMore: boolean }>(`/api/tournaments/${encodeURIComponent(tournament.id)}/poker/history?limit=50&offset=${historyOffset}`)
+      setHistoryHands((current) => [...current, ...(result.hands || [])])
+      setHistoryTotal(Number(result.total || historyTotal))
+      setHistoryOffset(Number(result.nextOffset || historyOffset))
+      setHistoryHasMore(!!result.hasMore)
+    } catch (error) {
+      onError(error instanceof Error ? error.message : 'Не удалось загрузить следующую страницу истории')
+    } finally {
+      setHistoryLoadingMore(false)
+    }
+  }
   const canAct = pokerState && !isFin && mp && pokerState.myTurn && !mp.folded && !mp.allIn
 
   const openRaise = () => {
@@ -186,8 +242,73 @@ function PokerFullscreen({ tournament, pokerState, myId, tick, canModerate, onEx
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6" /></svg>
         </button>
         <div className="poker-title-v7">Poker</div>
-        <div style={{ width: 44 }} />
+        <button className="poker-history-btn-v7" onClick={openHistory} aria-label="История раздач">История</button>
       </div>
+
+      {historyOpen && (
+        <div role="dialog" aria-modal="true" aria-label="История раздач" onClick={() => setHistoryOpen(false)}
+          style={{ position: 'fixed', inset: 0, zIndex: 240, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 14, background: 'rgba(9,6,18,.82)', backdropFilter: 'blur(8px)' }}>
+          <div onClick={(event) => event.stopPropagation()}
+            style={{ width: 'min(680px,100%)', maxHeight: '86dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 20, background: 'linear-gradient(160deg,#2c1e49,#1b132e)', border: '1px solid #8061b0', boxShadow: '0 20px 60px rgba(0,0,0,.5)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '16px 18px', borderBottom: '1px solid rgba(255,255,255,.12)' }}>
+              <div>
+                <div style={{ color: '#fff', fontSize: 17, fontWeight: 900 }}>История раздач</div>
+                <div style={{ color: '#c4b4dd', fontSize: 11, marginTop: 3 }}>Последние {historyHands.length} из {historyTotal}</div>
+              </div>
+              <button onClick={() => setHistoryOpen(false)} aria-label="Закрыть историю"
+                style={{ width: 36, height: 36, borderRadius: 11, background: '#493463', border: '1px solid #765999', color: '#fff', padding: 0 }}>✕</button>
+            </div>
+            <div style={{ overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 9 }}>
+              {historyLoading ? <div style={{ color: '#e8def5', padding: 24, textAlign: 'center' }}>Загружаем историю…</div> :
+                historyHands.length === 0 ? <div style={{ color: '#c4b4dd', padding: 24, textAlign: 'center' }}>Завершённых раздач пока нет.</div> :
+                  historyHands.map((hand) => {
+                    const winners = hand.winners.map((id) => {
+                      const player = hand.players.find((item) => item.id === id)
+                      const amount = hand.winAmounts[String(id)] || 0
+                      const combo = hand.handNames[String(id)]
+                      return `${player?.firstName || `Игрок #${id}`} +${amount}${combo ? ` · ${combo}` : ''}`
+                    }).join(' · ')
+                    return (
+                      <details key={hand.id} style={{ borderRadius: 14, background: '#302248', border: '1px solid rgba(205,174,244,.2)', overflow: 'hidden' }}>
+                        <summary style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, cursor: 'pointer', padding: '12px 14px', color: '#fff', fontSize: 12, fontWeight: 800, listStyle: 'none' }}>
+                          <span>Раздача #{hand.handNumber} · {hand.tableName}</span>
+                          <span style={{ color: '#f5d58b' }}>Банк {Number(hand.totalPot || 0).toLocaleString('ru-RU')}</span>
+                        </summary>
+                        <div style={{ padding: '0 14px 14px', color: '#e8def5', fontSize: 11 }}>
+                          <div style={{ color: '#b8e9ca', marginBottom: 8 }}>Дата: {new Date(hand.finishedAt).toLocaleString('ru-RU')}</div>
+                          <div style={{ marginBottom: 8 }}><strong>Общие карты:</strong> {hand.communityCards.length ? hand.communityCards.join('  ') : 'Без вскрытия'}</div>
+                          <div style={{ marginBottom: 8 }}><strong>Победитель:</strong> {winners || 'Не определён'}</div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 6, marginBottom: 9 }}>
+                            {hand.players.map((player) => (
+                              <div key={player.id} style={{ borderRadius: 9, background: 'rgba(255,255,255,.06)', padding: 8, minWidth: 0 }}>
+                                <div style={{ color: '#fff', fontWeight: 800 }}>{player.firstName}</div>
+                                <div style={{ color: '#c8b9db', marginTop: 3 }}>Стек: {player.startingStack} → {player.endingStack}</div>
+                                <div style={{ color: '#c8b9db' }}>{player.handName || (player.folded ? 'Фолд' : 'Без вскрытия')}</div>
+                                {player.cards && <div style={{ color: '#ffe2a1', marginTop: 3 }}>{player.cards.join('  ')}</div>}
+                              </div>
+                            ))}
+                          </div>
+                          <div style={{ fontWeight: 800, color: '#fff', marginBottom: 5 }}>Действия</div>
+                          {hand.actions.length ? hand.actions.map((action, index) => (
+                            <div key={index} style={{ padding: '3px 0', color: '#cfc1df' }}>
+                              {action.player?.firstName || `Игрок #${action.playerId}`} — {action.kicked ? 'Исключён администратором' : (action.allIn ? 'Олл-ин' : (POKER_HISTORY_ACTION_LABELS[action.type] || action.type))}
+                              {action.amount != null ? ` ${action.amount}` : ''} · банк {action.potAfter}
+                            </div>
+                          )) : <div style={{ color: '#a99ab9' }}>История действий отсутствует.</div>}
+                        </div>
+                      </details>
+                    )
+                  })}
+              {historyHasMore && (
+                <button onClick={loadMoreHistory} disabled={historyLoadingMore}
+                  style={{ alignSelf: 'center', margin: '6px 0 10px', padding: '10px 18px', borderRadius: 12, background: '#604487', border: '1px solid #9a7bc2', color: '#fff', fontSize: 11, fontWeight: 900 }}>
+                  {historyLoadingMore ? 'Загружаем…' : 'Загрузить ещё'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="poker-table-wrap-v7">
         <div className="poker-felt-v7">

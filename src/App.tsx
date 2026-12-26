@@ -75,10 +75,12 @@ interface PokerHandHistory {
 }
 interface ConfirmState { open: boolean; title: string; message: string; onConfirm: () => void | Promise<void> }
 
-const APP_VERSION = 'v18'
+const APP_VERSION = 'v19'
 const STATUS_LABELS: Record<Tournament['status'], string> = { draft: 'Черновик', scheduled: 'Запланирован', open: 'Регистрация', live: 'Идёт', finished: 'Завершён', cancelled: 'Отменён' }
 const GAME_LABELS: Record<Tournament['gameType'], string> = { wheel: 'Колесо фортуны', poker: 'Texas Hold’em', durak: 'Дурак' }
 const POKER_HISTORY_ACTION_LABELS: Record<string, string> = { small_blind: 'Малый блайнд', big_blind: 'Большой блайнд', check: 'Чек', call: 'Колл', raise: 'Рейз', fold: 'Фолд', allin: 'Олл-ин' }
+type TournamentViewFilter = 'all' | 'open' | 'live' | 'scheduled' | 'mine' | 'favorites'
+type TournamentGameFilter = 'all' | 'poker' | 'durak' | 'wheel'
 const ACTION_LABELS: Record<string, string> = { 'tournament.create': 'Создан турнир', 'tournament.status': 'Изменён статус', 'tournament.join': 'Вступление', 'tournament.leave': 'Выход', 'tournament.delete': 'Удалён турнир', 'tournament.archive': 'Турнир перемещён в архив', 'tournament.restore': 'Турнир восстановлен', 'tournament.delete_permanent': 'Турнир удалён навсегда', 'game.availability': 'Изменена доступность игрового режима', 'backup.create': 'Создана резервная копия', 'backup.restore': 'Восстановлены данные из резервной копии', 'tournament.admin.add': 'Назначен админ', 'tournament.admin.remove': 'Снят админ', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.mute': 'Мут', 'user.unmute': 'Размут', 'announcement.create': 'Объявление создано', 'announcement.delete': 'Объявление удалено', 'poker.start': 'Старт покера', 'tournament.apply': 'Подана заявка', 'tournament.request.approve': 'Заявка одобрена', 'tournament.request.reject': 'Заявка отклонена', 'tournament.kick': 'Кик', 'tournament.finalize': 'Турнир завершён', 'global_admin.add': 'Назначен глобальный администратор', 'global_admin.remove': 'Снят глобальный администратор', 'durak.action': 'Ход в Дураке', 'durak.finish': 'Дурак завершён', 'wheel.spin': 'Вращение колеса', 'wheel.finish': 'Колесо завершено', 'tournament.auto_start': 'Автоматический запуск турнира', 'tournament.auto_start_failed': 'Не удалось запустить турнир автоматически', 'tournament.waitlist.join': 'Вход в очередь ожидания', 'tournament.waitlist.already': 'Повторный запрос очереди', 'tournament.waitlist.leave': 'Выход из очереди', 'tournament.waitlist.promote': 'Игрок приглашён из очереди' }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -480,7 +482,17 @@ function App() {
   const [me, setMe] = useState<MeResponse | null>(null)
   const [tournaments, setTournaments] = useState<Tournament[]>([])
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
-  const [tab, setTab] = useState<'home' | 'tournaments' | 'results' | 'profile' | 'owner'>('tournaments')
+  const [tab, setTab] = useState<'home' | 'tournaments' | 'results' | 'profile' | 'owner'>('home')
+  const [tournamentQuery, setTournamentQuery] = useState('')
+  const [tournamentView, setTournamentView] = useState<TournamentViewFilter>('all')
+  const [tournamentGame, setTournamentGame] = useState<TournamentGameFilter>('all')
+  const [tournamentSort, setTournamentSort] = useState<'soonest' | 'popular' | 'newest'>('soonest')
+  const [favoriteTournamentIds, setFavoriteTournamentIds] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('global-games:favorites') || '[]')
+      return Array.isArray(saved) ? [...new Set(saved.filter((id) => typeof id === 'string'))].slice(0, 200) : []
+    } catch { return [] }
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -530,7 +542,13 @@ function App() {
   const showTempNotice = (t: string) => { setNotice(t); setTimeout(() => setNotice(null), 2500) }
   const askConfirm = (title: string, message: string, onConfirm: () => void | Promise<void>) => setConfirmModal({ open: true, title, message, onConfirm })
 
-  useEffect(() => { try { WebApp.setHeaderColor('#23163F'); WebApp.setBackgroundColor('#23163F') } catch {} }, [])
+  useEffect(() => {
+    try {
+      localStorage.setItem('global-games:favorites', JSON.stringify(favoriteTournamentIds))
+    } catch {}
+  }, [favoriteTournamentIds])
+
+  useEffect(() => { try { WebApp.setHeaderColor('#F4F6FA'); WebApp.setBackgroundColor('#F4F6FA') } catch {} }, [])
 
   const loadData = useCallback(async (silent = false) => {
     if (loadPromiseRef.current) return loadPromiseRef.current
@@ -696,6 +714,32 @@ function App() {
   const gameTournament = useMemo(() => tournaments.find((t) => t.id === gameId) || null, [tournaments, gameId])
   const standingsTournament = useMemo(() => tournaments.find((t) => t.id === standingsId) || null, [tournaments, standingsId])
   const activeTournaments = useMemo(() => tournaments.filter((t) => t.status === 'open' || t.status === 'live' || t.status === 'scheduled'), [tournaments])
+  const myTournaments = useMemo(() => tournaments.filter((t) => !!t.joined || !!t.isCreator || !!t.canManage), [tournaments])
+  const visibleTournaments = useMemo(() => {
+    const query = tournamentQuery.trim().toLocaleLowerCase('ru-RU')
+    const filtered = tournaments.filter((t) => {
+      if (tournamentGame !== 'all' && t.gameType !== tournamentGame) return false
+      if (tournamentView === 'open' && t.status !== 'open') return false
+      if (tournamentView === 'live' && t.status !== 'live') return false
+      if (tournamentView === 'scheduled' && t.status !== 'scheduled') return false
+      if (tournamentView === 'mine' && !t.joined && !t.isCreator && !t.canManage) return false
+      if (tournamentView === 'favorites' && !favoriteTournamentIds.includes(t.id)) return false
+      if (query) {
+        const haystack = [t.title, t.description, GAME_LABELS[t.gameType], t.creatorInfo?.firstName || '']
+          .join(' ').toLocaleLowerCase('ru-RU')
+        if (!haystack.includes(query)) return false
+      }
+      return true
+    })
+    return filtered.sort((a, b) => {
+      if (tournamentSort === 'popular') return (b.participantsCount || 0) - (a.participantsCount || 0)
+      if (tournamentSort === 'newest') return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      return new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+    })
+  }, [tournaments, tournamentQuery, tournamentGame, tournamentView, tournamentSort, favoriteTournamentIds])
+  const toggleFavoriteTournament = (id: string) => {
+    setFavoriteTournamentIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id].slice(-200))
+  }
   const finishedTournaments = useMemo(() => tournaments.filter((t) => t.status === 'finished' && (t.isOwner || (myId ? t.participants.includes(myId) : false))), [tournaments, myId])
 
   const handleJoin = (id: string) => {
@@ -898,12 +942,45 @@ function App() {
 
       {tab === 'home' && (
         <>
-          <div className="hero-card"><h1>Привет, {dName}! 👋</h1><p className="role-pill">{roleLabel}</p></div>
-          {announcements.length > 0 && <div className="card ann-card"><p className="ann-title">📣 Объявления</p>{announcements.slice(0, 3).map((a) => <div key={a.id} className="ann-item"><p>{a.text}</p><p className="hint">{formatDate(a.createdAt)}</p></div>)}</div>}
-          <div className="card"><p><strong>Актуальные турниры:</strong> {activeTournaments.length}</p></div>
+          <section className="dashboard-hero">
+            <div className="dashboard-hero-copy">
+              <span className="eyebrow">GLOBAL GAMES / ARENA</span>
+              <h1>С возвращением, {dName}</h1>
+              <p>Турниры, соперники и новые победы — всё в одном месте.</p>
+              <span className="role-pill">{roleLabel}</span>
+            </div>
+            <div className="dashboard-hero-actions">
+              <button className="primary-btn" onClick={() => { setTournamentView('all'); setTournamentQuery(''); setTab('tournaments') }}>Найти турнир <span aria-hidden="true">→</span></button>
+              {myTournaments.length > 0 && <button className="secondary-btn" onClick={() => { setTournamentView('mine'); setTab('tournaments') }}>Мои турниры</button>}
+            </div>
+          </section>
+          <div className="dashboard-grid">
+            <button className="dashboard-stat" onClick={() => { setTournamentView('all'); setTab('tournaments') }}>
+              <span className="dashboard-stat-label">Доступно</span><strong>{activeTournaments.length}</strong><span>активных турниров</span>
+            </button>
+            <button className="dashboard-stat" onClick={() => { setTournamentView('mine'); setTab('tournaments') }}>
+              <span className="dashboard-stat-label">Моё участие</span><strong>{myTournaments.length}</strong><span>турниров и игр</span>
+            </button>
+            <button className="dashboard-stat" onClick={() => { setTournamentView('favorites'); setTab('tournaments') }}>
+              <span className="dashboard-stat-label">Избранное</span><strong>{favoriteTournamentIds.length}</strong><span>сохранённых турниров</span>
+            </button>
+          </div>
+          {announcements.length > 0 && (
+            <section className="card dashboard-announcements">
+              <div className="section-heading"><div><h2>Новости платформы</h2><p className="section-caption">Объявления организаторов</p></div><span className="soft-icon">↗</span></div>
+              {announcements.slice(0, 3).map((a) => <div key={a.id} className="ann-item"><p>{a.text}</p><p className="hint">{formatDate(a.createdAt)}</p></div>)}
+            </section>
+          )}
           {activeTournaments.length > 0 ? (
-            <div className="card highlight-card"><p className="tournament-title">{activeTournaments[0].title}</p><p className="hint">{GAME_LABELS[activeTournaments[0].gameType]} · {STATUS_LABELS[activeTournaments[0].status]} · Участников: {activeTournaments[0].participantsCount ?? 0}</p><button className="primary-btn" onClick={() => setTab('tournaments')}>К турнирам</button></div>
-          ) : <div className="card"><p>Нет активных турниров.</p></div>}
+            <section className="card dashboard-featured">
+              <div className="section-heading"><div><h2>Сейчас на арене</h2><p className="section-caption">Ближайшая доступная игра</p></div><span className="live-dot-label">АКТИВНО</span></div>
+              <strong className="tournament-title">{activeTournaments[0].title}</strong>
+              <p className="hint">{GAME_LABELS[activeTournaments[0].gameType]} · {STATUS_LABELS[activeTournaments[0].status]} · {activeTournaments[0].participantsCount ?? 0} участников</p>
+              <button className="primary-btn" onClick={() => { setSelectedId(activeTournaments[0].id); setTab('tournaments') }}>Подробнее <span aria-hidden="true">→</span></button>
+            </section>
+          ) : (
+            <div className="card empty-state"><h3>Пока нет активных игр</h3><p>Загляни позже или посмотри завершённые турниры.</p><button className="secondary-btn" onClick={() => setTab('results')}>Смотреть результаты</button></div>
+          )}
         </>
       )}
 
@@ -918,8 +995,37 @@ function App() {
             <div className="hero-mark" aria-hidden="true">♠</div>
           </section>
           <div className="section-heading">
-            <div><h2>Открытые игры</h2><p className="section-caption">{activeTournaments.length} активных турниров</p></div>
-            {(me?.isOwner || me?.role === 'admin') && <button className="orange-btn small create-button" onClick={() => setShowCreate((v) => !v)}>＋ Создать</button>}
+            <div><h2>Все турниры</h2><p className="section-caption">Найдено: {visibleTournaments.length} · Активно: {activeTournaments.length}</p></div>
+            {(me?.isOwner || me?.role === 'admin' || tournaments.some((t) => t.canManage)) && <button className="primary-btn small create-button" onClick={() => setShowCreate((v) => !v)}>＋ Создать</button>}
+          </div>
+          <div className="discovery-controls">
+            <label className="search-field">
+              <span aria-hidden="true">⌕</span>
+              <input value={tournamentQuery} onChange={(e) => setTournamentQuery(e.target.value)} placeholder="Поиск по названию, игре или организатору" aria-label="Поиск турниров" />
+              {tournamentQuery && <button type="button" onClick={() => setTournamentQuery('')} aria-label="Очистить поиск">×</button>}
+            </label>
+            <div className="filter-chips" role="group" aria-label="Фильтр по состоянию">
+              {([
+                ['all', 'Все'],
+                ['open', 'Регистрация'],
+                ['live', 'Идут сейчас'],
+                ['scheduled', 'Скоро'],
+                ['mine', 'Мои'],
+                ['favorites', 'Избранное']
+              ] as [TournamentViewFilter, string][]).map(([value, label]) => (
+                <button key={value} type="button" className={tournamentView === value ? 'active' : ''} onClick={() => setTournamentView(value)}>
+                  {label}{value === 'favorites' && favoriteTournamentIds.length > 0 ? ` · ${favoriteTournamentIds.length}` : ''}
+                </button>
+              ))}
+            </div>
+            <div className="filter-select-row">
+              <label><span>Игра</span><select value={tournamentGame} onChange={(e) => setTournamentGame(e.target.value as TournamentGameFilter)}>
+                <option value="all">Все игры</option><option value="poker">Texas Hold’em</option><option value="durak">Дурак</option><option value="wheel">Колесо</option>
+              </select></label>
+              <label><span>Сортировка</span><select value={tournamentSort} onChange={(e) => setTournamentSort(e.target.value as 'soonest' | 'popular' | 'newest')}>
+                <option value="soonest">По дате старта</option><option value="popular">По участникам</option><option value="newest">Сначала новые</option>
+              </select></label>
+            </div>
           </div>
           {showCreate && (me?.isOwner || me?.role === 'admin') && (
             <form className="card form" onSubmit={handleCreate}>
@@ -951,22 +1057,29 @@ function App() {
               <div className="row-gap"><button type="submit" className="primary-btn">Создать</button><button type="button" className="secondary-btn" onClick={() => setShowCreate(false)}>Отмена</button></div>
             </form>
           )}
-          {tournaments.length === 0 && (
-            <div className="empty-state card"><div className="empty-state-icon">♣</div><h3>Пока нет турниров</h3><p>Когда организатор создаст игру, она появится здесь.</p></div>
-          )}
-          {tournaments.map((t) => {
+          {tournaments.length === 0 ? (
+            <div className="empty-state card"><div className="empty-state-icon">GG</div><h3>Пока нет турниров</h3><p>Когда организатор создаст игру, она появится здесь.</p></div>
+          ) : visibleTournaments.length === 0 ? (
+            <div className="empty-state card"><div className="empty-state-icon">⌕</div><h3>Ничего не найдено</h3><p>Попробуй изменить запрос или фильтры.</p><button className="secondary-btn" onClick={() => { setTournamentQuery(''); setTournamentView('all'); setTournamentGame('all') }}>Сбросить фильтры</button></div>
+          ) : null}
+          {visibleTournaments.map((t) => {
             const isPriv = t.visibility === 'private'; const canJoin = t.status === 'open' || t.status === 'scheduled'
             const privil = !!t.canManage || !!t.isCreator; const direct = !isPriv || privil
             const statusClass = `badge status-${t.status}`
             return (
               <article key={t.id} className={`card tournament-card tournament-card-modern ${t.status}`}>
                 <div className="tournament-card-top">
-                  <div className={`tournament-game-icon ${t.gameType}`} aria-hidden="true">{t.gameType === 'poker' ? '♠' : '◎'}</div>
+                  <div className={`tournament-game-icon ${t.gameType}`} aria-hidden="true">{t.gameType === 'poker' ? '♠' : t.gameType === 'durak' ? '♧' : '◉'}</div>
                   <div className="tournament-card-heading">
                     <span className="tournament-kind">{GAME_LABELS[t.gameType]} · {isPriv ? 'Закрытый турнир' : 'Открытый турнир'}{t.gameEnabled === false ? ' · Временно отключён' : ''}</span>
                     <strong className="tournament-title">{t.title}</strong>
                   </div>
                   <span className={statusClass}>{STATUS_LABELS[t.status]}</span>
+                  <button type="button" className={`favorite-btn ${favoriteTournamentIds.includes(t.id) ? 'is-favorite' : ''}`}
+                    aria-label={favoriteTournamentIds.includes(t.id) ? 'Убрать из избранного' : 'Добавить в избранное'}
+                    aria-pressed={favoriteTournamentIds.includes(t.id)} onClick={() => toggleFavoriteTournament(t.id)}>
+                    {favoriteTournamentIds.includes(t.id) ? '★' : '☆'}
+                  </button>
                 </div>
                 <div className="tournament-meta-grid">
                   <div className="tournament-meta-item"><span className="meta-icon">◷</span><span>{formatDate(t.startAt)}</span></div>
@@ -1019,12 +1132,36 @@ function App() {
 
       {tab === 'profile' && (
         <>
-          <h1>Профиль</h1>
-          <div className="card"><div className="profile-header"><Avatar photoUrl={myPhoto} name={dName} size={48} /><div><p><strong>{dName}</strong></p><p className="hint">{roleLabel}</p></div></div>
-            <p><strong>ID:</strong> {me?.user?.id ?? '—'}</p><p><strong>Username:</strong> {me?.user?.username ? '@' + me.user.username : '—'}</p><p><strong>ID владельца:</strong> {me?.ownerId}</p>
+          <section className="profile-hero">
+            <Avatar photoUrl={myPhoto} name={dName} size={58} />
+            <div className="profile-hero-copy">
+              <span className="eyebrow">АККАУНТ GLOBAL GAMES</span>
+              <h1>{dName}</h1>
+              <span className="role-pill">{roleLabel}</span>
+            </div>
+          </section>
+          <div className="profile-kpis">
+            <button onClick={() => { setTournamentView('mine'); setTab('tournaments') }}>
+              <span>Мои турниры</span><strong>{myTournaments.length}</strong><small>участие и управление</small>
+            </button>
+            <button onClick={() => { setTournamentView('favorites'); setTab('tournaments') }}>
+              <span>Избранное</span><strong>{favoriteTournamentIds.length}</strong><small>сохранённые игры</small>
+            </button>
+            <button onClick={() => setTab('results')}>
+              <span>Результаты</span><strong>{finishedTournaments.length}</strong><small>завершённые турниры</small>
+            </button>
           </div>
-          <button className="secondary-btn" onClick={() => loadData(false)}>Обновить</button>
-          <p className="hint" style={{ textAlign: 'center', marginTop: 18, opacity: 0.6 }}>Версия: {APP_VERSION}</p>
+          <section className="card profile-details">
+            <div className="section-heading"><div><h2>Данные аккаунта</h2><p className="section-caption">Профиль Telegram</p></div><span className="soft-icon">✓</span></div>
+            <div className="profile-detail-row"><span>Имя</span><strong>{dName}</strong></div>
+            <div className="profile-detail-row"><span>Username</span><strong>{me?.user?.username ? '@' + me.user.username : 'Не указан'}</strong></div>
+            <div className="profile-detail-row"><span>Статус</span><strong>{roleLabel}</strong></div>
+            <div className="profile-detail-row"><span>Telegram ID</span><strong>{me?.user?.id ?? '—'}</strong></div>
+          </section>
+          <div className="profile-actions">
+            <button className="secondary-btn" onClick={() => loadData(false)}>Обновить данные</button>
+            <span className="profile-version">Global Games · {APP_VERSION}</span>
+          </div>
         </>
       )}
 
@@ -1263,13 +1400,13 @@ function App() {
                               const mine = table.id === lobbyData.tableId
                               const status = table.finalTable ? 'Финальный стол' : table.status === 'hand_in_progress' ? 'Идёт раздача' : 'Ожидание'
                               return (
-                                <div key={table.id} style={{ padding: 10, borderRadius: 12, background: mine ? '#1D684D' : '#34234F', border: mine ? '1px solid #72D6A4' : '1px solid #6B4E91', minWidth: 0 }}>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
-                                    <strong style={{ color: '#fff', fontSize: 12 }}>{table.name}</strong>
-                                    {mine && <span style={{ color: '#C8FFE0', fontSize: 10, fontWeight: 800 }}>ВАШ СТОЛ</span>}
+                                <div key={table.id} className={`lobby-table-card ${mine ? 'is-mine' : ''}`}>
+                                  <div className="lobby-table-card-head">
+                                    <strong className="lobby-table-card-title">{table.name}</strong>
+                                    {mine && <span className="lobby-table-mine">ВАШ СТОЛ</span>}
                                   </div>
-                                  <div style={{ color: '#E1D6EF', fontSize: 11, marginTop: 5 }}>Игроки: {table.playersCount}/{table.maxSeats}</div>
-                                  <div style={{ color: table.finalTable ? '#FFE09A' : '#B8A5D0', fontSize: 10, marginTop: 3 }}>{status}</div>
+                                  <div className="lobby-table-meta">Игроки: {table.playersCount}/{table.maxSeats}</div>
+                                  <div className={`lobby-table-status ${table.finalTable ? 'is-final' : ''}`}>{status}</div>
                                 </div>
                               )
                             })}
@@ -1381,16 +1518,16 @@ function App() {
 
       {standingsTournament && (
         <div className="modal-backdrop" onClick={() => setStandingsId(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ background: '#2A1B4D', border: '3px solid #5C4A8F' }}>
+          <div className="modal-sheet standings-modal" onClick={(e) => e.stopPropagation()}>
             <div className="row-between"><h2 style={{ color: '#fff' }}>Итоги</h2><button className="close-btn" style={{ background: '#3A2A6A', color: '#fff', border: '2px solid #5C4A8F' }} onClick={() => setStandingsId(null)}>×</button></div>
-            <div style={{ background: '#3A2766', border: '2px solid #5C4A8F', borderRadius: 16, padding: 14, margin: '8px 0' }}><p style={{ color: '#fff' }}><strong>{standingsTournament.title}</strong></p><p className="hint" style={{ color: '#B8A5D0' }}>{formatDate(standingsTournament.endAt)}</p></div>
+            <div className="standings-summary"><p className="standings-summary-title">{standingsTournament.title}</p><p className="hint">{formatDate(standingsTournament.endAt)}</p></div>
             {buildStandings(standingsTournament).map((p, i) => (
-              <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#3A2766', border: '2px solid #5C4A8F', borderRadius: 12, padding: 8, marginBottom: 6 }}>
-                <span style={{ fontWeight: 900, color: '#FFD080', minWidth: 24 }}>{p.place || i + 1}</span>
-                <Avatar photoUrl={p.photoUrl} name={p.firstName} size={28} winner={p.place === 1} />
-                <div style={{ flex: 1 }}><div style={{ color: '#fff', fontWeight: 700 }}>{p.firstName}</div>{p.place === 1 && <div style={{ color: '#FFD080', fontSize: 11 }}>🏆 Победитель</div>}</div>
-                {typeof p.points === 'number' ? <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.points} очков</span> : typeof p.stack === 'number' && <span style={{ color: '#FFD080', fontWeight: 800 }}>{p.stack} 🪙</span>}
-                {p.prize && <span style={{ color: '#D9C6FF', fontSize: 12, fontWeight: 700, textAlign: 'right' }}>🎁 {p.prize}</span>}
+              <div key={p.id} className={`standings-row ${p.place === 1 ? 'is-first' : ''}`}>
+                <span className="standings-place">{p.place || i + 1}</span>
+                <Avatar photoUrl={p.photoUrl} name={p.firstName} size={32} winner={p.place === 1} />
+                <div className="standings-player"><div className="standings-name">{p.firstName}</div>{p.place === 1 && <div className="standings-winner">Чемпион турнира</div>}</div>
+                {typeof p.points === 'number' ? <span className="standings-score">{p.points} очков</span> : typeof p.stack === 'number' && <span className="standings-score">{p.stack} фишек</span>}
+                {p.prize && <span className="standings-prize">{p.prize}</span>}
               </div>
             ))}
           </div>
@@ -1403,7 +1540,7 @@ function App() {
 
       {gameTournament && gameTournament.gameType === 'durak' && (
         <div className="modal-backdrop" onClick={() => setGameId(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, background: '#25163F', color: '#fff', border: '2px solid #6B4E91' }}>
+          <div className="modal-sheet game-modal durak-game-modal" onClick={(e) => e.stopPropagation()}>
             <div className="row-between">
               <h2>🃏 {gameTournament.title}</h2>
               <button className="close-btn" onClick={() => setGameId(null)}>×</button>
@@ -1416,41 +1553,42 @@ function App() {
               const displayName = (id: number) => gameTournament.participantsInfo?.find((p) => p.id === id)?.firstName || `Игрок #${String(id).slice(-4)}`
               return (
                 <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', margin: '10px 0', padding: 10, borderRadius: 12, background: '#3B2A5D' }}>
-                    <span>Колода: {durakState.deckCount}</span><span>Козырь: {durakState.trumpSuit}</span><span>Карта: {durakState.trumpCard.rank}{durakState.trumpCard.suit}</span>
+                  <div className="durak-status-strip">
+                    <span>Колода <strong>{durakState.deckCount}</strong></span><span>Козырь <strong>{durakState.trumpSuit}</strong></span><span>Старшая карта <strong>{durakState.trumpCard.rank}{durakState.trumpCard.suit}</strong></span>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                  <div className="durak-player-list">
                     {durakState.players.map((player) => (
-                      <div key={player.id} style={{ padding: 8, borderRadius: 10, background: player.id === durakState.currentPlayerId ? '#276B57' : '#3B2A5D', minWidth: 90 }}>
-                        <strong>{displayName(player.id)}</strong><div style={{ fontSize: 12, opacity: .8 }}>{player.cardsCount} карт{player.id === myId ? ' · вы' : ''}</div>
+                      <div key={player.id} className={`durak-player-chip ${player.id === durakState.currentPlayerId ? 'is-current' : ''} ${player.id === myId ? 'is-me' : ''}`}>
+                        <strong>{displayName(player.id)}</strong><span>{player.cardsCount} карт{player.id === myId ? ' · вы' : ''}</span>
                       </div>
                     ))}
                   </div>
-                  <div style={{ minHeight: 105, padding: 12, borderRadius: 14, background: '#174B43', marginBottom: 12 }}>
-                    <strong>Стол</strong>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 10 }}>
-                      {durakState.table.length === 0 ? <span style={{ opacity: .7 }}>Карты ещё не выложены</span> : durakState.table.map((pair, index) => (
-                        <button key={index} disabled={!isDefending || !!pair.defense} onClick={() => setDurakTargetIndex(index)} style={{ border: durakTargetIndex === index ? '3px solid #FFD36E' : '1px solid #E8E5EF', borderRadius: 8, background: '#FFFDF7', color: '#25163F', padding: '7px 10px', minWidth: 52 }}>
-                          <div>{pair.attack.rank}{pair.attack.suit}</div><div style={{ color: '#16845D' }}>{pair.defense ? `${pair.defense.rank}${pair.defense.suit}` : '—'}</div>
+                  <div className="durak-board">
+                    <strong>Игровой стол</strong>
+                    <div className="durak-board-cards">
+                      {durakState.table.length === 0 ? <span className="durak-empty-board">Карты ещё не выложены</span> : durakState.table.map((pair, index) => (
+                        <button key={index} disabled={!isDefending || !!pair.defense} onClick={() => setDurakTargetIndex(index)}
+                          className={`durak-pair ${durakTargetIndex === index ? 'is-selected' : ''}`}>
+                          <span>{pair.attack.rank}{pair.attack.suit}</span><span className={pair.defense ? 'is-defense' : 'is-empty'}>{pair.defense ? `${pair.defense.rank}${pair.defense.suit}` : '—'}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                   {durakState.phase === 'finished' ? (
-                    <div style={{ padding: 12, background: '#3B2A5D', borderRadius: 12 }}>
-                      <strong>Игра завершена</strong><p style={{ marginTop: 6 }}>Победители: {durakState.winnerIds.map(displayName).join(', ') || 'Нет'}</p>
+                    <div className="durak-finished">
+                      <strong>Игра завершена</strong><p>Победители: {durakState.winnerIds.map(displayName).join(', ') || 'Нет'}</p>
                       {durakState.loserId != null && <p>Дурак: {displayName(durakState.loserId)}</p>}
                     </div>
                   ) : (
                     <>
-                      <p style={{ margin: '8px 0 12px', color: '#E8DDF8' }}>{myTurn ? 'Ваш ход' : `Ход: ${durakState.currentPlayerId == null ? '—' : displayName(durakState.currentPlayerId)}`}</p>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', padding: 10, background: '#3B2A5D', borderRadius: 12 }}>
+                      <p className="durak-turn-label">{myTurn ? 'Ваш ход' : `Ход: ${durakState.currentPlayerId == null ? '—' : displayName(durakState.currentPlayerId)}`}</p>
+                      <div className="durak-hand">
                         {(myPlayer?.hand || []).map((card) => (
-                          <button key={card.id} disabled={!myTurn} onClick={() => isDefending ? (durakTargetIndex == null ? setError('Сначала выберите атакующую карту на столе') : void handleDurakAction('play', card.id, durakTargetIndex)) : isAttacking ? void handleDurakAction('play', card.id) : undefined} style={{ minWidth: 48, padding: '10px 8px', borderRadius: 9, background: '#FFFDF7', border: '1px solid #D9D2E5', color: ['♥','♦'].includes(card.suit) ? '#D33B53' : '#25163F', fontWeight: 800, opacity: myTurn ? 1 : .6 }}>
-                            {card.rank}{card.suit}
+                          <button key={card.id} disabled={!myTurn} onClick={() => isDefending ? (durakTargetIndex == null ? setError('Сначала выберите атакующую карту на столе') : void handleDurakAction('play', card.id, durakTargetIndex)) : isAttacking ? void handleDurakAction('play', card.id) : undefined} className={`durak-hand-card ${['♥','♦'].includes(card.suit) ? 'is-red' : ''}`}>
+                            <span>{card.rank}</span><span>{card.suit}</span>
                           </button>
                         ))}
-                        {(!myPlayer?.hand || myPlayer.hand.length === 0) && <span>Ваших карт больше нет</span>}
+                        {(!myPlayer?.hand || myPlayer.hand.length === 0) && <span className="durak-empty-board">Ваших карт больше нет</span>}
                       </div>
                       <div className="row-gap" style={{ marginTop: 12 }}>
                         {isDefending && <button className="orange-btn" onClick={() => handleDurakAction('take')}>Взять карты</button>}
@@ -1467,13 +1605,13 @@ function App() {
 
       {gameTournament && gameTournament.gameType === 'wheel' && (
         <div className="modal-backdrop" onClick={() => setGameId(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, background: '#25163F', color: '#fff', border: '2px solid #6B4E91' }}>
+          <div className="modal-sheet game-modal wheel-game-modal" onClick={(e) => e.stopPropagation()}>
             <div className="row-between"><h2>🎡 {gameTournament.title}</h2><button className="close-btn" onClick={() => setGameId(null)}>×</button></div>
             {!wheelState ? <p className="hint">Подключаемся к колесу…</p> : (() => {
               const myTurn = wheelState.currentPlayerId === myId
               const displayName = (id: number) => gameTournament.participantsInfo?.find((p) => p.id === id)?.firstName || `Игрок #${String(id).slice(-4)}`
               const winners = wheelState.standings.filter((standing) => standing.place === 1)
-              const gradient = 'conic-gradient(#E7B84E 0deg 36deg, #287B60 36deg 72deg, #9472C7 72deg 108deg, #E07A52 108deg 144deg, #3F82B8 144deg 180deg, #D65B73 180deg 216deg, #65A86B 216deg 252deg, #B68B46 252deg 288deg, #5E68A8 288deg 324deg, #B05E9C 324deg 360deg)'
+              const gradient = 'conic-gradient(#4D67E8 0deg 36deg, #0E9D7B 36deg 72deg, #7D69C8 72deg 108deg, #E08B53 108deg 144deg, #3B87B7 144deg 180deg, #C95C73 180deg 216deg, #60A978 216deg 252deg, #B48A46 252deg 288deg, #536DA8 288deg 324deg, #A15E9C 324deg 360deg)'
               return (
                 <>
                   <div className="game-stage" style={{ padding: 18, background: '#34234F', borderRadius: 18, margin: '12px 0' }}>
@@ -1485,26 +1623,26 @@ function App() {
                         })}
                       </div>
                       <div style={{ position: 'absolute', zIndex: 2, left: '50%', top: -13, transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '14px solid transparent', borderRight: '14px solid transparent', borderTop: '28px solid #FFF2C9', filter: 'drop-shadow(0 2px 3px rgba(0,0,0,.5))' }} />
-                      <div style={{ position: 'absolute', zIndex: 2, left: '50%', top: '50%', transform: 'translate(-50%,-50%)', width: 76, height: 76, borderRadius: '50%', background: '#FFF4D8', border: '6px solid #D7B35C', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#43295C', fontWeight: 900 }}>GG</div>
+                      <div className="wheel-center-modern" style={{ position: 'absolute', zIndex: 2, left: '50%', top: '50%', transform: 'translate(-50%,-50%)', width: 76, height: 76 }}>GG</div>
                     </div>
                     <p style={{ textAlign: 'center', marginTop: 12, color: '#F6E8C7' }}>Очки за удачу · без денежных ставок</p>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', padding: 10, borderRadius: 12, background: '#3B2A5D', marginBottom: 10 }}>
+                  <div className="wheel-status-strip">
                     <strong>{wheelState.phase === 'finished' ? 'Турнир завершён' : myTurn ? 'Ваш ход — крутите колесо' : `Ход: ${wheelState.currentPlayerId == null ? '—' : displayName(wheelState.currentPlayerId)}`}</strong>
                     <span>Спинов: {wheelState.history.length}/{wheelState.players.length}</span>
                   </div>
-                  {wheelState.lastSpin && <div style={{ padding: 10, borderRadius: 12, background: '#205D4C', marginBottom: 10, textAlign: 'center' }}><strong>{displayName(wheelState.lastSpin.playerId)}: +{wheelState.lastSpin.points} очков</strong></div>}
+                  {wheelState.lastSpin && <div className="wheel-last-spin"><strong>{displayName(wheelState.lastSpin.playerId)}: +{wheelState.lastSpin.points} очков</strong></div>}
                   {wheelState.phase === 'finished' ? (
-                    <div style={{ padding: 12, borderRadius: 12, background: '#3B2A5D' }}>
-                      <strong>🏆 Победители: {winners.map((standing) => displayName(standing.id)).join(', ') || '—'}</strong>
+                    <div className="wheel-finished">
+                      <strong>Победители: {winners.map((standing) => displayName(standing.id)).join(', ') || '—'}</strong>
                     </div>
                   ) : <button className="green-btn" disabled={!myTurn} onClick={handleWheelSpin} style={{ width: '100%', marginBottom: 12 }}>{myTurn ? '🎡 Крутить колесо' : 'Ожидание своего хода'}</button>}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 8 }}>
                     {wheelState.standings.map((standing) => {
                       const player = wheelState.players.find((item) => item.id === standing.id)
-                      return <div key={standing.id} style={{ padding: 9, borderRadius: 10, background: standing.place === 1 ? '#5B4626' : '#3B2A5D', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      return <div key={standing.id} className={`wheel-standing-row ${standing.place === 1 ? 'is-first' : ''}`}>
                         <span>{standing.place}. {displayName(standing.id)}</span><strong>{standing.points}</strong>
-                        <small>{player?.hasSpun ? 'готово' : 'ожидает'}</small>
+                        <small>{player?.hasSpun ? 'Готово' : 'Ожидает'}</small>
                       </div>
                     })}
                   </div>

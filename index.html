@@ -1006,6 +1006,29 @@
       .lb-stack-v7, .pr-user { color:#9CB0C6 !important; }
       .manage-box-v7 { margin:0 16px 22px !important; background:#142231 !important; border:1px solid #293D50 !important; border-radius:14px !important; }
 
+      /* Harmonize legacy inline styles with the new system */
+      .app .card p:not(.hint), .app .card h3, .app .card strong, .app .card label { color:var(--ui-text) !important; }
+      .app .card .hint, .app .card .section-caption { color:var(--ui-muted) !important; }
+      .app .form .card p, .app .form .card h3, .app .form .card label { color:var(--ui-text) !important; }
+      .app .form .card .hint { color:var(--ui-muted) !important; }
+      .lobby-fullscreen-v7 .card p:not(.hint), .lobby-fullscreen-v7 .card strong { color:#E9F0F8 !important; }
+      .lobby-fullscreen-v7 .card .hint { color:#9FB2C6 !important; }
+      .poker-v7 .modal-sheet { color:#EAF1F8 !important; background:#142231 !important; border:1px solid #31495E !important; }
+      .poker-v7 .modal-sheet h2, .poker-v7 .modal-sheet p { color:#EAF1F8 !important; }
+      .poker-v7 .modal-sheet .hint { color:#9FB2C6 !important; }
+      .poker-v7 .modal-sheet input { color:#F1F6FB !important; background:#0F1C29 !important; border:1px solid #39536A !important; }
+      .poker-v7 .modal-sheet .secondary-btn, .poker-v7 .modal-sheet .small-btn { color:#D8E3EE !important; background:#203346 !important; border:1px solid #3A536A !important; }
+      .poker-v7 .modal-sheet .green-btn { color:#fff !important; background:#3456B8 !important; border:1px solid #5578D6 !important; }
+      .poker-v7 .modal-sheet .orange-btn { color:#fff !important; background:#8C3948 !important; border:1px solid #B45A69 !important; }
+      .card-face.card-back { color:rgba(224,235,247,.55) !important; background:linear-gradient(145deg,#344E70,#223750) !important; border:1px solid #A8BBD0 !important; }
+      .lobby-table-card { min-width:0; padding:10px; border-radius:12px; background:#0F1C29; border:1px solid #293E51; }
+      .lobby-table-card.is-mine { background:#17372F; border-color:#397F68; }
+      .lobby-table-card-head { display:flex; justify-content:space-between; gap:6px; align-items:center; }
+      .lobby-table-card-title { color:#F1F6FB !important; font-size:12px; }
+      .lobby-table-mine { color:#A8E3C9; font-size:9px; font-weight:850; white-space:nowrap; }
+      .lobby-table-meta { color:#AFC1D2; font-size:10px; margin-top:5px; }
+      .lobby-table-status { color:#A1B3C5; font-size:10px; margin-top:3px; }
+      .lobby-table-status.is-final { color:#C6D4FF; }
       /* Poker table — clean competitive feel */
       .poker-v7 { color:#F0F5FA !important; background:#0C1520 !important; font-family:Inter,sans-serif !important; }
       .poker-topbar-v7 { padding:calc(9px + env(safe-area-inset-top)) 15px 10px !important; }

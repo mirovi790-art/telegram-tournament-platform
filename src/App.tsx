@@ -1069,7 +1069,7 @@ function App() {
             return (
               <article key={t.id} className={`card tournament-card tournament-card-modern ${t.status}`}>
                 <div className="tournament-card-top">
-                  <div className={`tournament-game-icon ${t.gameType}`} aria-hidden="true">{t.gameType === 'poker' ? '♠' : '◎'}</div>
+                  <div className={`tournament-game-icon ${t.gameType}`} aria-hidden="true">{t.gameType === 'poker' ? '♠' : t.gameType === 'durak' ? '♧' : '◉'}</div>
                   <div className="tournament-card-heading">
                     <span className="tournament-kind">{GAME_LABELS[t.gameType]} · {isPriv ? 'Закрытый турнир' : 'Открытый турнир'}{t.gameEnabled === false ? ' · Временно отключён' : ''}</span>
                     <strong className="tournament-title">{t.title}</strong>
